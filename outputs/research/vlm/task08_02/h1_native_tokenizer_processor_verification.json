@@ -1,0 +1,92 @@
+{
+  "task": "08.02-H1-verification",
+  "timestamp_utc": "2026-11-29T11:55:02.729671+00:00",
+  "manifest_sha256": "7adcb27532c50dfe6e1896517071133a02b1a9593acbd1e168c4d0c066c5449b",
+  "mapping_sha256": "d86b3a3a232babea289070299727d20d56b8f1607593ce1aaf8b174465690c3c",
+  "kb_sha256": "baaa9742278ba30d27de6a73d31ac7b47f58f5b52ed171cb0f783f00d74b46f5",
+  "name_bank_sha256": "c1bdfde5f1e809a3dcb55f0c0eaeceb8c612c7f57c6761c9def12a2e57174c30",
+  "morphology_bank_sha256": "776a9d566655c167b0b10f8d61f556802bb7c9545c1c0d143191659426cf6bfc",
+  "profiles": [
+    {
+      "profile_id": "siglip2-base-patch16-224-v1",
+      "model_id": "google/siglip2-base-patch16-224",
+      "revision": "75de2d55ec2d0b4efc50b3e9ad70dba96a7b2fa2",
+      "processor_class": "SiglipProcessor",
+      "tokenizer_class": "GemmaTokenizer",
+      "tokenizer_is_fast": true,
+      "image_processor_class": "SiglipImageProcessor",
+      "synthetic_image_tensor_shapes": {
+        "pixel_values": [
+          1,
+          3,
+          224,
+          224
+        ]
+      },
+      "banks": [
+        {
+          "bank_version": "name-1",
+          "prompt_bank_sha256": "c1bdfde5f1e809a3dcb55f0c0eaeceb8c612c7f57c6761c9def12a2e57174c30",
+          "n_prompts": 30,
+          "min_tokens": 9,
+          "max_tokens": 13,
+          "truncated_count": 0,
+          "committed_preview_mismatches": 0
+        },
+        {
+          "bank_version": "morphology-v1",
+          "prompt_bank_sha256": "776a9d566655c167b0b10f8d61f556802bb7c9545c1c0d143191659426cf6bfc",
+          "n_prompts": 30,
+          "min_tokens": 16,
+          "max_tokens": 39,
+          "truncated_count": 0,
+          "committed_preview_mismatches": 0
+        }
+      ]
+    },
+    {
+      "profile_id": "fg-clip2-base-v1",
+      "model_id": "qihoo360/fg-clip2-base",
+      "revision": "430fbc8a912c86fd4de601381b6245a0edab22f0",
+      "processor_class": "Siglip2Processor",
+      "tokenizer_class": "GemmaTokenizer",
+      "tokenizer_is_fast": true,
+      "image_processor_class": "Siglip2ImageProcessor",
+      "synthetic_image_tensor_shapes": {
+        "pixel_values": [
+          1,
+          256,
+          768
+        ],
+        "pixel_attention_mask": [
+          1,
+          256
+        ],
+        "spatial_shapes": [
+          1,
+          2
+        ]
+      },
+      "banks": [
+        {
+          "bank_version": "name-1",
+          "prompt_bank_sha256": "c1bdfde5f1e809a3dcb55f0c0eaeceb8c612c7f57c6761c9def12a2e57174c30",
+          "n_prompts": 30,
+          "min_tokens": 9,
+          "max_tokens": 13,
+          "truncated_count": 0,
+          "committed_preview_mismatches": 0
+        },
+        {
+          "bank_version": "morphology-v1",
+          "prompt_bank_sha256": "776a9d566655c167b0b10f8d61f556802bb7c9545c1c0d143191659426cf6bfc",
+          "n_prompts": 30,
+          "min_tokens": 16,
+          "max_tokens": 39,
+          "truncated_count": 0,
+          "committed_preview_mismatches": 0
+        }
+      ]
+    }
+  ]
+}
