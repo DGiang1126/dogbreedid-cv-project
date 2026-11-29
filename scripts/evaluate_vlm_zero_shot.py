@@ -654,6 +654,424 @@ def cmd_pilot_synthetic(device_arg: str, output_path: Path) -> None:
     print(f"Synthetic feasibility benchmark saved to {output_path}")
 
 
+@dataclass(frozen=True, slots=True)
+class _BaselineResult:
+    top1_class_id: int
+    top5_class_ids: tuple[int, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class _BaselinePrediction:
+    image_id: str
+    prediction_status: e.PredictionStatus
+    model_result: _BaselineResult
+
+
+def _build_split_cohort(
+    split_csv: Path,
+    *,
+    phase: e.RunPhase,
+    limit_one_per_class: bool = False,
+) -> tuple[e.ApprovedManifest, dict[str, c.ValidatedRgb], dict[str, int]]:
+    import csv
+    from PIL import Image
+
+    safe_csv = assert_safe_data_path(split_csv)
+    images_root = PROJECT_ROOT / "data/raw/stanford_dogs/Images"
+    rows: list[tuple[str, int]] = []
+    with safe_csv.open("r", encoding="utf-8", newline="") as handle:
+        reader = csv.DictReader(handle)
+        for row in reader:
+            rows.append((row["relative_path"], int(row["class_id"])))
+    if limit_one_per_class:
+        rows.sort(key=lambda r: (r[1], r[0]))
+        picked: list[tuple[str, int]] = []
+        seen_c: set[int] = set()
+        for rel, cid in rows:
+            if cid not in seen_c:
+                seen_c.add(cid)
+                picked.append((rel, cid))
+        rows = picked
+
+    records: list[e.ImageRecord] = []
+    rgb_by_id: dict[str, c.ValidatedRgb] = {}
+    labels_by_id: dict[str, int] = {}
+    grants: dict[str, e.UsageGrant] = {}
+    for rel, cid in rows:
+        img_path = assert_safe_data_path(images_root / rel)
+        raw_bytes = img_path.read_bytes()
+        img_digest = sha256_bytes(raw_bytes)
+        with Image.open(img_path) as pil_in:
+            pil_rgb = pil_in.convert("RGB")
+            rgb = c.ValidatedRgb(
+                pixels=pil_rgb.tobytes(),
+                width=pil_rgb.width,
+                height=pil_rgb.height,
+                image_digest=img_digest,
+            )
+        image_id = rel
+        image_ref = f"stanford_dogs/{rel}"
+        rgb_by_id[image_id] = rgb
+        labels_by_id[image_id] = cid
+        if phase is e.RunPhase.PILOT:
+            grants[image_ref] = e.UsageGrant(source="stanford_dogs_train_split", usage_permission="academic_research")
+            records.append(e.PilotImage(
+                image_id=image_id,
+                sample_id=f"pilot-{cid}-{img_digest[:12]}",
+                image_ref=image_ref,
+                image_digest=img_digest,
+                source_ref="stanford_dogs_train_split",
+                usage_permission="academic_research",
+                audit_status=e.AuditStatus.APPROVED,
+            ))
+        else:
+            grants[image_ref] = e.UsageGrant(source="https://vision.stanford.edu/aditya86/ImageNetDogs/", usage_permission="academic_research")
+            records.append(e.VlmEvalImage(
+                image_id=image_id,
+                sample_id=f"val-{cid}-{img_digest[:12]}",
+                image_ref=image_ref,
+                source_url="https://vision.stanford.edu/aditya86/ImageNetDogs/",
+                usage_permission="academic_research",
+                collection_date="2026-10-01",
+                class_id=cid,
+                group=e.ImageGroup.IN_SCOPE_DOG,
+                image_digest=img_digest,
+                perceptual_hash=img_digest[:16],
+                audit_status=e.AuditStatus.APPROVED,
+                question_ids=(),
+                annotation_provenance="canonical_validation_split",
+            ))
+
+    manifest_raw = b"".join(c.encode_record(r) + b"\n" for r in records)
+    scope = e.EvaluationScope(scope_ref=f"task08.02-{phase.value}", phase=phase, image_grants=grants)
+    manifest = e.validate_manifest(manifest_raw, expected_sha256=sha256_bytes(manifest_raw), scope=scope)
+    return manifest, rgb_by_id, labels_by_id
+
+
+def _replay_e4_validation(
+    labels_by_id: Mapping[str, int],
+    device_str: str,
+) -> tuple[list[_BaselinePrediction], dict[str, Any]]:
+    import torch
+    from PIL import Image
+    from src.data.transforms import build_transforms
+    from src.inference.predictor import EXPECTED_CHECKPOINT_SHA256, verify_checkpoint_hash
+    from src.models.model_factory import build_model
+    from src.utils.config import load_experiment_config
+
+    ckpt_path = PROJECT_ROOT / "outputs/checkpoints/E4/seed_42/best.pt"
+    verify_checkpoint_hash(ckpt_path, EXPECTED_CHECKPOINT_SHA256)
+    cfg = load_experiment_config("configs/experiments/e4_cutmix.yaml")
+    cfg_mem = {**cfg, "model": {**cfg["model"], "weights": "none"}}
+    model = build_model(cfg_mem)
+    ckpt = torch.load(ckpt_path, map_location="cpu", weights_only=True)
+    state_dict = ckpt.get("model_state_dict", ckpt)
+    model.load_state_dict(state_dict, strict=True)
+    model = model.to(device_str)
+    model.eval()
+    transform = build_transforms(cfg, "validation")
+    images_root = PROJECT_ROOT / "data/raw/stanford_dogs/Images"
+
+    preds: list[_BaselinePrediction] = []
+    latencies: list[float] = []
+    with torch.inference_mode():
+        for image_id in labels_by_id:
+            with Image.open(images_root / image_id) as pil_in:
+                tensor = transform(pil_in.convert("RGB")).unsqueeze(0).to(device_str)
+            if device_str == "cuda":
+                torch.cuda.synchronize()
+            t0 = time.perf_counter()
+            logits = model(tensor).squeeze(0).detach().float().cpu().tolist()
+            if device_str == "cuda":
+                torch.cuda.synchronize()
+            latencies.append((time.perf_counter() - t0) * 1000.0)
+            ranked = c.rank_scores(logits)
+            preds.append(_BaselinePrediction(
+                image_id=image_id,
+                prediction_status=e.PredictionStatus.OK,
+                model_result=_BaselineResult(top1_class_id=ranked[0], top5_class_ids=ranked[:5]),
+            ))
+    scored = score_classification_cohort(preds, labels_by_id)
+    lat_s = sorted(latencies)
+    scored["warm_p50_ms"] = round(statistics.median(lat_s), 3)
+    scored["warm_p95_ms"] = round(lat_s[int(0.95 * (len(lat_s) - 1))], 3)
+    scored["checkpoint_sha256"] = EXPECTED_CHECKPOINT_SHA256
+    return preds, scored
+
+
+def _run_experiment_on_cohort(
+    *,
+    cfg: dict[str, Any],
+    adapter: ZeroShotAdapter,
+    profile: c.ApprovedProfile,
+    prompts: c.PromptSnapshot,
+    mapping: c.CanonicalMapping,
+    manifest: e.ApprovedManifest,
+    rgb_by_id: Mapping[str, c.ValidatedRgb],
+    labels_by_id: Mapping[str, int],
+    phase: e.RunPhase,
+    lock_ref: str | None,
+    git_sha: str,
+    save_dir: Path | None = None,
+) -> tuple[list[e.ClassificationPrediction], dict[str, Any]]:
+    exp_id = cfg["experiment"]["id"]
+    ts = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    run_id = f"{exp_id}_{phase.value}_{ts}_{uuid4()}"
+    eval_ref = c.EvalRef(experiment_id=exp_id, run_id=run_id)
+    started_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    preds: list[e.ClassificationPrediction] = []
+    latencies: list[float] = []
+    for image_id, rgb in rgb_by_id.items():
+        req = c.ZeroShotRequest(
+            image=rgb,
+            image_digest=rgb.image_digest,
+            profile_id=profile.profile_id,
+            eval_ref=eval_ref,
+            mapping_sha256=mapping.mapping_sha256,
+            prompt_bank_sha256=prompts.prompt_bank_sha256,
+        )
+        res = adapter.classify(req, profile=profile, prompts=prompts, offline=True)
+        latencies.append(float(res.latency_ms))
+        p_status = e.PredictionStatus.OK if res.status is c.BranchOutcome.OK else e.PredictionStatus.FAIL
+        preds.append(e.ClassificationPrediction(
+            eval_ref=eval_ref,
+            image_id=image_id,
+            image_digest=rgb.image_digest,
+            prediction_status=p_status,
+            model_result=res,
+            reason_code=c.MISSING if p_status is e.PredictionStatus.OK else res.error.code,
+        ))
+    finished_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    cfg_sha = sha256_bytes(json.dumps(cfg, sort_keys=True).encode("utf-8"))
+    run_prov = e.RunProvenance(
+        eval_ref=eval_ref,
+        phase=phase,
+        execution_status=e.RunExecutionStatus.COMPLETED,
+        git_sha=git_sha,
+        protocol_revision="task08.02-v1",
+        lock_ref=lock_ref,
+        config_sha256=cfg_sha,
+        environment_ref=f"{platform.platform()}|py{sys.version.split()[0]}",
+        mapping_sha256=mapping.mapping_sha256,
+        manifest_sha256=manifest.manifest_sha256,
+        profiles=(e.RunProfileRef(profile_id=profile.profile_id, model=profile.model),),
+        artifact_hashes={"config": cfg_sha},
+        started_at=started_at,
+        finished_at=finished_at,
+        prompt_bank_sha256=prompts.prompt_bank_sha256,
+    )
+    trusted = e.TrustedRun(provenance=run_prov, manifest=manifest, approved_lock_ref=lock_ref)
+    e.validate_classification_cohort(preds, run=run_prov, trusted=trusted)
+
+    scored = score_classification_cohort(preds, labels_by_id)
+    lat_s = sorted(latencies[1:] if len(latencies) > 1 else latencies)
+    scored["run_id"] = run_id
+    scored["cold_ms"] = round(latencies[0], 3)
+    scored["warm_p50_ms"] = round(statistics.median(lat_s), 3)
+    scored["warm_p95_ms"] = round(lat_s[int(0.95 * (len(lat_s) - 1))], 3)
+
+    if save_dir is not None:
+        run_dir = save_dir / exp_id / run_id
+        run_dir.mkdir(parents=True, exist_ok=True)
+        (run_dir / "run_provenance.json").write_bytes(c.encode_record(run_prov) + b"\n")
+        (run_dir / "predictions.ndjson").write_bytes(b"".join(c.encode_record(p) + b"\n" for p in preds))
+        (run_dir / "metrics.json").write_text(json.dumps(scored, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    return preds, scored
+
+
+def cmd_run_all(device_arg: str, bootstrap_replicates: int) -> None:
+    import csv
+    import subprocess
+    import torch
+    from src.vlm.zero_shot import CustomCodeApproval
+
+    device = "cuda" if (device_arg == "auto" and torch.cuda.is_available()) else device_arg
+    if device == "auto":
+        device = "cpu"
+    git_sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=PROJECT_ROOT, text=True).strip()
+
+    mapping, _kb, name_bank, morph_bank, audit = _load_approved_h1_artifacts()
+    pilot_manifest, pilot_rgb, pilot_labels = _build_split_cohort(
+        PROJECT_ROOT / "data/splits/train.csv", phase=e.RunPhase.PILOT, limit_one_per_class=True,
+    )
+    formal_manifest, formal_rgb, formal_labels = _build_split_cohort(
+        PROJECT_ROOT / "data/splits/validation.csv", phase=e.RunPhase.FORMAL, limit_one_per_class=False,
+    )
+    e.validate_disjoint_manifests(pilot_manifest, formal_manifest)
+
+    cfg_12a = load_vlm_experiment_config("configs/experiments/e12a_siglip2_name.yaml")
+    cfg_12b = load_vlm_experiment_config("configs/experiments/e12b_siglip2_morphology.yaml")
+    cfg_13a = load_vlm_experiment_config("configs/experiments/e13a_fg_clip2_name.yaml")
+    cfg_13b = load_vlm_experiment_config("configs/experiments/e13b_fg_clip2_morphology.yaml")
+    validate_ab_pair_configs(cfg_12a, cfg_12b)
+    validate_ab_pair_configs(cfg_13a, cfg_13b)
+
+    siglip_cache = TextEmbeddingCache()
+    siglip_backend = Siglip2Backend(score_type=c.ScoreType.LOGIT, local_files_only=False, cache=siglip_cache)
+    siglip_adapter = ZeroShotAdapter(siglip_backend)
+    profile_12 = c.ApprovedProfile(
+        profile_id=cfg_12a["profile"]["profile_id"],
+        model=c.ModelRef(
+            model_id=cfg_12a["profile"]["model_id"],
+            model_revision=cfg_12a["profile"]["model_revision"],
+            processor_revision=cfg_12a["profile"]["processor_revision"],
+        ),
+        config_sha256=sha256_bytes(b"siglip2-base-patch16-224-v1"),
+        device=device,
+        dtype=cfg_12a["profile"]["dtype"],
+        limits={"prompt_token_limit": 64},
+        tokenizer_revision=cfg_12a["profile"]["tokenizer_revision"],
+        approval_ref="task08.02-staged-lock-e12-e13-v1",
+    )
+
+    fg_approval = CustomCodeApproval(
+        approval_ref="task08.02-fgclip2-pinned-code-v1",
+        model_id=cfg_13a["profile"]["model_id"],
+        model_revision=cfg_13a["profile"]["model_revision"],
+        file_sha256s=cfg_13a["profile"]["custom_code_files"],
+    )
+    fg_cache = TextEmbeddingCache()
+    fg_backend = FgClip2Backend(
+        custom_code_approval=fg_approval,
+        score_type=c.ScoreType.LOGIT,
+        local_files_only=True,
+        cache=fg_cache,
+    )
+    fg_adapter = ZeroShotAdapter(fg_backend)
+    profile_13 = c.ApprovedProfile(
+        profile_id=cfg_13a["profile"]["profile_id"],
+        model=c.ModelRef(
+            model_id=cfg_13a["profile"]["model_id"],
+            model_revision=cfg_13a["profile"]["model_revision"],
+            processor_revision=cfg_13a["profile"]["processor_revision"],
+        ),
+        config_sha256=sha256_bytes(b"fg-clip2-base-v1"),
+        device=device,
+        dtype=cfg_13a["profile"]["dtype"],
+        limits={"prompt_token_limit": 64},
+        tokenizer_revision=cfg_13a["profile"]["tokenizer_revision"],
+        approval_ref="task08.02-staged-lock-e12-e13-v1",
+    )
+
+    save_root = PROJECT_ROOT / "outputs/research/vlm"
+    lock_ref = "task08.02-staged-lock-e12-e13-v1"
+    runs_spec = (
+        (cfg_12a, siglip_adapter, profile_12, name_bank),
+        (cfg_12b, siglip_adapter, profile_12, morph_bank),
+        (cfg_13a, fg_adapter, profile_13, name_bank),
+        (cfg_13b, fg_adapter, profile_13, morph_bank),
+    )
+
+    pilot_results = {}
+    for cfg, adapter, prof, bank in runs_spec:
+        _, p_score = _run_experiment_on_cohort(
+            cfg=cfg, adapter=adapter, profile=prof, prompts=bank, mapping=mapping,
+            manifest=pilot_manifest, rgb_by_id=pilot_rgb, labels_by_id=pilot_labels,
+            phase=e.RunPhase.PILOT, lock_ref=None, git_sha=git_sha, save_dir=save_root,
+        )
+        pilot_results[cfg["experiment"]["id"]] = {
+            "n_total": p_score["n_total"],
+            "ok_count": p_score["ok_count"],
+            "top1_accuracy": p_score["top1_accuracy"],
+            "top5_accuracy": p_score["top5_accuracy"],
+            "macro_f1": p_score["macro_f1"],
+            "warm_p50_ms": p_score["warm_p50_ms"],
+        }
+
+    e4_preds, e4_score = _replay_e4_validation(formal_labels, device)
+    formal_preds: dict[str, Any] = {"E4": e4_preds}
+    formal_scores: dict[str, dict[str, Any]] = {"E4": e4_score}
+
+    for cfg, adapter, prof, bank in runs_spec:
+        exp_id = cfg["experiment"]["id"]
+        preds, f_score = _run_experiment_on_cohort(
+            cfg=cfg, adapter=adapter, profile=prof, prompts=bank, mapping=mapping,
+            manifest=formal_manifest, rgb_by_id=formal_rgb, labels_by_id=formal_labels,
+            phase=e.RunPhase.FORMAL, lock_ref=lock_ref, git_sha=git_sha, save_dir=save_root,
+        )
+        formal_preds[exp_id] = preds
+        formal_scores[exp_id] = f_score
+        print(
+            f"[{exp_id}] Val-300: Top-1={f_score['top1_accuracy']:.4f} "
+            f"Top-5={f_score['top5_accuracy']:.4f} Macro-F1={f_score['macro_f1']:.4f} "
+            f"p50={f_score['warm_p50_ms']}ms"
+        )
+
+    paired_rows = compute_paired_comparisons(formal_preds, formal_labels, alpha=0.05)
+    for row in paired_rows:
+        if row["status"] == "OK":
+            ci = stratified_paired_bootstrap(
+                formal_preds[row["first"]],
+                formal_preds[row["second"]],
+                formal_labels,
+                n_replicates=bootstrap_replicates,
+                seed=42,
+            )
+            row["bootstrap_ci_95"] = ci
+
+    summary_dir = save_root / "task08_02"
+    summary_dir.mkdir(parents=True, exist_ok=True)
+    lock_payload = {
+        "lock_ref": lock_ref,
+        "git_sha": git_sha,
+        "pilot_manifest_sha256": pilot_manifest.manifest_sha256,
+        "formal_manifest_sha256": formal_manifest.manifest_sha256,
+        "mapping_sha256": mapping.mapping_sha256,
+        "name_bank_sha256": name_bank.prompt_bank_sha256,
+        "morphology_bank_sha256": morph_bank.prompt_bank_sha256,
+        "fgclip2_approval_ref": fg_approval.approval_ref,
+    }
+    (summary_dir / "protocol_lock_e12_e13.json").write_text(
+        json.dumps(lock_payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8",
+    )
+
+    summary_payload = {
+        "task": "08.02-e12-e13-empirical-summary",
+        "timestamp_utc": datetime.now(timezone.utc).isoformat(),
+        "device": device,
+        "cuda_device_name": torch.cuda.get_device_name(0) if device == "cuda" else None,
+        "pilot_30": pilot_results,
+        "validation_300": {
+            k: {m: v[m] for m in (
+                "n_total", "ok_count", "fail_count", "abstain_count",
+                "top1_accuracy", "top5_accuracy", "macro_f1",
+                "failure_rate", "abstention_rate", "warm_p50_ms", "warm_p95_ms",
+            )}
+            for k, v in formal_scores.items()
+        },
+        "paired_comparisons": paired_rows,
+    }
+    (summary_dir / "e12_e13_validation_summary.json").write_text(
+        json.dumps(summary_payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8",
+    )
+
+    csv_path = PROJECT_ROOT / "docs/research/results/e12_e13_validation_metrics.csv"
+    csv_path.parent.mkdir(parents=True, exist_ok=True)
+    with csv_path.open("w", newline="", encoding="utf-8") as handle:
+        writer = csv.DictWriter(handle, fieldnames=[
+            "experiment_id", "n_total", "ok_count", "top1_accuracy", "top5_accuracy",
+            "macro_f1", "failure_rate", "abstention_rate", "warm_p50_ms", "warm_p95_ms",
+        ])
+        writer.writeheader()
+        for exp_id in ("E4", "E12-A", "E12-B", "E13-A", "E13-B"):
+            s = formal_scores[exp_id]
+            writer.writerow({
+                "experiment_id": exp_id,
+                "n_total": s["n_total"],
+                "ok_count": s["ok_count"],
+                "top1_accuracy": round(s["top1_accuracy"], 6),
+                "top5_accuracy": round(s["top5_accuracy"], 6),
+                "macro_f1": round(s["macro_f1"], 6),
+                "failure_rate": round(s["failure_rate"], 6),
+                "abstention_rate": round(s["abstention_rate"], 6),
+                "warm_p50_ms": s["warm_p50_ms"],
+                "warm_p95_ms": s["warm_p95_ms"],
+            })
+    print(f"Saved empirical summary to {summary_dir / 'e12_e13_validation_summary.json'} and {csv_path}")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Task 08.02 Zero-Shot VLM Evaluation & H1 Tooling")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -665,11 +1083,17 @@ def main() -> None:
     p_syn.add_argument("--device", choices=["auto", "cpu", "cuda"], default="auto")
     p_syn.add_argument("--output", type=Path, default=PROJECT_ROOT / "outputs/research/vlm/task08_02/synthetic_feasibility_benchmark.json")
 
+    p_all = sub.add_parser("run-all", help="Run Pilot-30, Validation-300 (E12-A/B, E13-A/B), E4 replay, and paired stats")
+    p_all.add_argument("--device", choices=["auto", "cpu", "cuda"], default="auto")
+    p_all.add_argument("--bootstrap-replicates", type=int, default=2000)
+
     args = parser.parse_args()
     if args.command == "verify-h1":
         cmd_verify_h1(args.output)
     elif args.command == "pilot-synthetic":
         cmd_pilot_synthetic(args.device, args.output)
+    elif args.command == "run-all":
+        cmd_run_all(args.device, args.bootstrap_replicates)
 
 
 if __name__ == "__main__":

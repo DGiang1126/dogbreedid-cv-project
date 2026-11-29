@@ -432,7 +432,16 @@ class FgClip2Backend(_BaseHFEncoderBackend):
         )
 
     def _extract_text_features(self, model: Any, text_inputs: Mapping[str, Any]) -> Any:
-        return model.get_text_features(**text_inputs, walk_type=self._walk_type)
+        import torch
+
+        input_ids = text_inputs["input_ids"]
+        seq_len = input_ids.shape[-1]
+        pos_ids = (
+            torch.arange(seq_len, device=input_ids.device, dtype=torch.long)
+            .unsqueeze(0)
+            .expand(input_ids.shape[0], -1)
+        )
+        return model.get_text_features(**text_inputs, position_ids=pos_ids, walk_type=self._walk_type)
 
     def _extract_image_features(self, model: Any, image_inputs: Mapping[str, Any]) -> Any:
         return model.get_image_features(

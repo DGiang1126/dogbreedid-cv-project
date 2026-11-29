@@ -5,7 +5,7 @@ experiment:
   name: fg_clip2_base_morphology_prompt
   task_id: "08.02"
   paired_group_id: E13-pair
-  phase_status: BLOCKED_SECURITY_GATE
+  phase_status: READY_WITH_PINNED_CUSTOM_CODE
 
 profile:
   profile_id: fg-clip2-base-v1

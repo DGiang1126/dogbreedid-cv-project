@@ -1,0 +1,10 @@
+{
+  "lock_ref": "task08.02-staged-lock-e12-e13-v1",
+  "git_sha": "6a5bb7266d988fad2ffb63fafd6d316b22d63fe1",
+  "pilot_manifest_sha256": "de3b25ded3da9efe39855097f12f4440bcd0032313c370eac177bf958ed080c1",
+  "formal_manifest_sha256": "f248574bed0378aa0ced5ada5ecc2860e5f7439ad653aad4e07f329f8f7a2f51",
+  "mapping_sha256": "d86b3a3a232babea289070299727d20d56b8f1607593ce1aaf8b174465690c3c",
+  "name_bank_sha256": "c1bdfde5f1e809a3dcb55f0c0eaeceb8c612c7f57c6761c9def12a2e57174c30",
+  "morphology_bank_sha256": "776a9d566655c167b0b10f8d61f556802bb7c9545c1c0d143191659426cf6bfc",
+  "fgclip2_approval_ref": "task08.02-fgclip2-pinned-code-v1"
+}
