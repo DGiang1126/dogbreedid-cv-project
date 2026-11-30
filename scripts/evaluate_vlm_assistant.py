@@ -385,15 +385,82 @@ def validate_reduced_plan(plan, config, config_bytes, profile, full_corpus, deci
     return continuation
 
 
+def validate_pilot30_plan(plan, config, config_bytes, profile, full_corpus, decision, pilot16_root):
+    require(plan["phase"] == "pilot" and plan["formal_enabled"] is False
+            and plan["revision"] == "pilot30-local-extension-v1"
+            and plan["comparison_group"] == decision["comparison_group"]
+            and plan["pilot16_continuation_group"] == pilot16_root.name
+            and plan["base_config_sha256"] == digest(config_bytes)
+            and plan["profile_config_sha256"] == profile.config_sha256
+            and plan["original_pending_manifest_sha256"] == full_corpus.original_manifest_sha256
+            and decision["selected_pipeline"] == "single_pass",
+            "Pilot-30 requires the exact Pilot-16 comparison and Single-pass profile", c.ErrorCode.POLICY_BLOCKED)
+    sealed = {}
+    for filename, key in (("pilot16_plan.json", "pilot16_plan_sha256"), ("run_map.json", "pilot16_run_map_sha256"),
+                          ("final_status.json", "pilot16_completion_sha256"),
+                          ("pilot16_aggregate/pilot16_metrics.json", "pilot16_metrics_sha256")):
+        raw = (pilot16_root / filename).read_bytes()
+        c.verify_sha256(raw, plan[key])
+        sealed[filename] = c.decode_json(raw)
+    prior_map = sealed["run_map.json"]
+    prior_final = sealed["final_status.json"]
+    require(prior_map["phase"] == "pilot" and prior_map["formal_enabled"] is False
+            and prior_map["execution_mode"] == "selected-continuation"
+            and prior_map["selected_pipeline"] == "single_pass"
+            and prior_map["pilot16_plan_sha256"] == plan["pilot16_plan_sha256"]
+            and prior_map["base_config_sha256"] == plan["base_config_sha256"]
+            and prior_map["profile_config_sha256"] == plan["profile_config_sha256"]
+            and prior_final["state"] == "COMPLETED"
+            and prior_final["paired_contract_validation"]["single_pass"]["status"] == "PASS",
+            "Pilot-16 continuation evidence is incomplete or incompatible")
+    previous = sealed["pilot16_plan.json"]
+    used_ids = set(previous["comparison_image_ids"]) | set(validate_reduced_plan(
+        previous, config, config_bytes, profile, full_corpus, decision,
+    ))
+    metrics = sealed["pilot16_aggregate/pilot16_metrics.json"]
+    require(metrics["image_count"] == len(used_ids) == 16 and metrics["question_count"] == 48
+            and metrics["question_traces"] == 96 and metrics["selected_pipeline"] == "single_pass"
+            and metrics["subrun_groups"] == {"comparison": decision["comparison_group"], "continuation": pilot16_root.name},
+            "expected completed Pilot-16 aggregate")
+
+    order = sorted(full_corpus.manifest.images)
+    random.Random(config["order_seed"]).shuffle(order)
+    remaining_groups = set(range(1, 11))
+    remaining_external = {"O": 2, "N": 2}
+    expected = []
+    for image_id in order:
+        if image_id in used_ids:
+            continue
+        kind = image_id[4]
+        if kind == "I":
+            group = int(image_id[5:]) // 3 + 1
+            if group in remaining_groups:
+                expected.append(image_id)
+                remaining_groups.remove(group)
+        elif kind in remaining_external and remaining_external[kind] > 0:
+            expected.append(image_id)
+            remaining_external[kind] -= 1
+    chosen = tuple(plan["extension_image_ids"])
+    require(not remaining_groups and not any(remaining_external.values())
+            and chosen == tuple(expected) and len(chosen) == plan["expected_extension_images"] == 14
+            and plan["expected_extension_questions"] == 42 and plan["expected_total_images"] == 30
+            and plan["expected_total_questions"] == 90
+            and Counter(i[4] for i in used_ids | set(chosen)) == {"I": 20, "O": 5, "N": 5},
+            "Pilot-30 plan differs from the frozen disjoint 20/5/5 selection")
+    return chosen
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check-e14-configs", action="store_true", help="check the draft E14-A/B pair without loading data or models")
     parser.add_argument("--pilot-root", type=Path)
     parser.add_argument("--model-dir", type=Path)
     parser.add_argument("--output-root", type=Path, help="private output store outside repository and input directory")
-    parser.add_argument("--mode", choices=("comparison", "selected-full", "selected-continuation", "full-both"), default="full-both")
+    parser.add_argument("--mode", choices=("comparison", "selected-full", "selected-continuation", "pilot30-extension", "full-both"), default="full-both")
     parser.add_argument("--selection-file", type=Path, help="completed fixed-subset technical decision, required for selected-full")
     parser.add_argument("--reduced-plan", type=Path, help="pinned Pilot-16 disjoint continuation plan")
+    parser.add_argument("--pilot16-root", type=Path, help="completed Pilot-16 continuation used for Pilot-30")
+    parser.add_argument("--expansion-plan", type=Path, help="pinned Pilot-30 extension plan")
     parser.add_argument("--confirm-local-pilot-scope", action="store_true", help="caller confirms scope/audit is complete for the exact local candidate; not formal approval")
     parser.add_argument("--check-only", action="store_true", help="validate candidate companion records and pins only; no image decode/model")
     args = parser.parse_args()
@@ -417,6 +484,7 @@ def main():
     selected = None
     selection_bytes = None
     reduced_plan_bytes = None
+    expansion_plan_bytes = None
     comparison = config["staged_comparison"]
     if args.mode == "comparison":
         ids = tuple(comparison["image_ids"])
@@ -424,7 +492,7 @@ def main():
                 "comparison selection must be 4/2/2 fixed IDs")
         cohort = restrict_local_pilot_corpus(cohort, ids, scope_ref=PILOT_SCOPE + ":comparison8")
         require(len(cohort.manifest.questions) == comparison["expected_questions"] == 24, "comparison companion count mismatch")
-    elif args.mode in ("selected-full", "selected-continuation"):
+    elif args.mode in ("selected-full", "selected-continuation", "pilot30-extension"):
         require(args.selection_file is not None, "selected mode requires a completed comparison decision", c.ErrorCode.POLICY_BLOCKED)
         selection_path = args.selection_file.resolve(strict=True)
         require(selection_path.name == "technical_selection.json" and selection_path.parent.is_relative_to(args.output_root.resolve()),
@@ -450,6 +518,17 @@ def main():
             ids = validate_reduced_plan(c.decode_json(reduced_plan_bytes), config, config_bytes, profile, cohort, decision)
             cohort = restrict_local_pilot_corpus(cohort, ids, scope_ref=PILOT_SCOPE + ":pilot16-continuation")
             require(len(cohort.manifest.images) == 8 and len(cohort.manifest.questions) == 24, "reduced continuation cohort mismatch")
+        elif args.mode == "pilot30-extension":
+            require(args.expansion_plan is not None and args.pilot16_root is not None,
+                    "Pilot-30 requires the frozen extension plan and completed Pilot-16")
+            prior_root = args.pilot16_root.resolve(strict=True)
+            require(prior_root.is_relative_to(args.output_root.resolve()),
+                    "Pilot-16 baseline must be in the approved private run store", c.ErrorCode.POLICY_BLOCKED)
+            expansion_plan_bytes = args.expansion_plan.resolve(strict=True).read_bytes()
+            ids = validate_pilot30_plan(c.decode_json(expansion_plan_bytes), config, config_bytes, profile, cohort,
+                                        decision, prior_root)
+            cohort = restrict_local_pilot_corpus(cohort, ids, scope_ref=PILOT_SCOPE + ":pilot30-extension")
+            require(len(cohort.manifest.images) == 14 and len(cohort.manifest.questions) == 42, "Pilot-30 extension count mismatch")
     else:
         require(args.selection_file is None, "selection_file is only used for selected-full")
     image_count = len(cohort.manifest.images)
@@ -499,6 +578,9 @@ def main():
     if reduced_plan_bytes is not None:
         (run_root / "pilot16_plan.json").write_bytes(reduced_plan_bytes)
         artifacts["pilot16_plan.json"] = reduced_plan_bytes
+    if expansion_plan_bytes is not None:
+        (run_root / "pilot30_plan.json").write_bytes(expansion_plan_bytes)
+        artifacts["pilot30_plan.json"] = expansion_plan_bytes
     for rel in ("src/vlm/contracts.py", "src/vlm/evidence.py", "src/vlm/assistant.py", "src/vlm/assistant_knowledge.py",
                 "src/vlm/qwen_backend.py", "src/vlm/structured_output.py", "src/vlm/retrieval.py", "src/vlm/knowledge_base.py", "src/vlm/pilot_assistant.py",
                 "requirements-vlm-assistant.txt",
@@ -519,6 +601,7 @@ def main():
         "image_count": image_count, "question_count": question_count, "planned_question_traces": planned_traces,
         "selected_pipeline": selected, "comparison_selection_sha256": None if selection_bytes is None else digest(selection_bytes),
         "pilot16_plan_sha256": None if reduced_plan_bytes is None else digest(reduced_plan_bytes),
+        "pilot30_plan_sha256": None if expansion_plan_bytes is None else digest(expansion_plan_bytes),
         "runs": run_map, "formal_enabled": False, "scorer_records_loaded": False}))
     backend = QwenLocalBackend(args.model_dir, trusted_profile=profile)
     client = AssistantKnowledgeClient(release, trusted_profile=profile, tokenizer=backend)
