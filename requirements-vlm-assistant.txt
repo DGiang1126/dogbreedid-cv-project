@@ -1,0 +1,20 @@
+# Optional Task 08.03 CUDA proposal dependencies. Does not replace requirements.txt.
+# First install matched official wheels: torch==2.9.1+cu128, torchvision==0.24.1+cu128
+# from https://download.pytorch.org/whl/cu128 into a separate environment.
+transformers==4.57.3
+accelerate==1.12.0
+huggingface-hub==0.36.2
+safetensors==0.8.0
+tokenizers==0.22.2
+Pillow==13.0.0
+numpy==2.5.4
+psutil==7.2.2
+pytest==9.2.0
+# Optional development-only generation-time grammar; model still uses native
+# transformers inference and trust_remote_code=False. Review before formal lock.
+lm-format-enforcer==0.11.3
+pydantic==1.10.24
+interegular==0.3.3
+packaging==26.4
+typing-extensions==4.16.0
+PyYAML==6.0.4

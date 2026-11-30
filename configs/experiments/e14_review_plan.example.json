@@ -1,0 +1,9 @@
+{
+  "rubric_version": null,
+  "reviewer_ids": [],
+  "adjudicator_id": null,
+  "shuffle_seed": null,
+  "fields": ["vqa_correct", "correct_attributes", "hallucination", "claims", "correct_citations", "vietnamese_level"],
+  "review_image_refs": {},
+  "agreement_weights": {}
+}
