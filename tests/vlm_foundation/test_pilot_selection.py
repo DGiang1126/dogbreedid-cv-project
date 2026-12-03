@@ -3,7 +3,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from scripts.evaluate_vlm_assistant import ROOT, digest, json_bytes, load_config, validate_pilot30_plan
+from scripts.evaluate_vlm_assistant import CONFIG_PATH, ROOT, digest, json_bytes, load_config, validate_pilot30_plan
 from scripts.select_vlm_pilot_pipeline import technical_selection
 from src.vlm import contracts as c
 
@@ -27,6 +27,14 @@ def test_attribute_completeness_and_latency_tie_break():
     assert technical_selection({"single_pass": pipe(22, 22, 20), "multi_pass": pipe(22, 22, 23)}, .75) == "multi_pass"
     assert technical_selection({"single_pass": pipe(22, 22, p50=2000), "multi_pass": pipe(22, 22, p50=1000)}, .75) == "multi_pass"
     assert technical_selection({"single_pass": pipe(22, 22), "multi_pass": pipe(22, 22)}, .75) == "single_pass"
+
+
+def test_pilot_configs_preserve_lf_bytes_and_base_hash():
+    base_raw = CONFIG_PATH.read_bytes()
+    continuation_raw = (ROOT / "configs/experiments/e14_pilot16_continuation.json").read_bytes()
+    assert b"\r" not in base_raw
+    assert b"\r" not in continuation_raw
+    assert digest(base_raw) == c.decode_json(continuation_raw)["base_config_sha256"]
 
 
 def test_pilot30_extension_rejects_a_pilot16_image(tmp_path):

@@ -43,6 +43,10 @@ from scripts.summarize_vlm_pilot import index, read_lines  # noqa: E402
 REQUIRED_FILES = {"config_a", "config_b", "manifest", "questions", "annotations", "audit",
                   "rubric", "question_policy", "review_plan"}
 METADATA = {"lock_ref", "scope_ref", "protocol_revision", "git_sha", "environment_ref", "files"}
+NATIVE_FORMAL_LOCKED = (
+    "native formal E14 is locked for development pending independently verified "
+    "approval, protocol lock, and data scope."
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -226,6 +230,9 @@ def verify_source_commit(handoff: E14Handoff) -> None:
 
 @contextmanager
 def native_backend(model_dir: Path, profile: c.ApprovedProfile, run_dir: Path):
+    raise c.ContractError(NATIVE_FORMAL_LOCKED, c.ErrorCode.POLICY_BLOCKED)
+
+    # Preserve the native implementation for a future authorized research revision.
     for name in ("HF_HUB_OFFLINE", "TRANSFORMERS_OFFLINE", "HF_HUB_DISABLE_TELEMETRY"):
         os.environ[name] = "1"
     import psutil
@@ -251,6 +258,11 @@ def native_backend(model_dir: Path, profile: c.ApprovedProfile, run_dir: Path):
         yield backend, torch, psutil.Process()
     finally:
         backend.close()
+
+
+def _require_fixture_backend(backend_factory) -> None:
+    c._require(backend_factory is not None and backend_factory is not native_backend,
+               NATIVE_FORMAL_LOCKED, c.ErrorCode.POLICY_BLOCKED)
 
 
 def _measure_startup(handoff, backend, torch, process, run_dir):
@@ -292,6 +304,7 @@ def _measure_startup(handoff, backend, torch, process, run_dir):
 
 
 def _run(args, handoff: E14Handoff, backend_factory):
+    _require_fixture_backend(backend_factory)
     images = ScopedImages(args.image_root, args.image_map, handoff)
     run_dir = args.run_dir.resolve()
     c._require(not any(run_dir.is_relative_to(root) for root in (ROOT, handoff.base, images.root)),
@@ -373,7 +386,8 @@ def _review(args, handoff: E14Handoff):
     return 0
 
 
-def main(argv=None, *, backend_factory=native_backend, source_check=verify_source_commit):
+def main(argv=None, *, backend_factory=None, source_check=verify_source_commit):
+    """Run the synthetic handoff workflow with an explicit Python fixture backend."""
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="action", required=True)
     for action in ("check", "run", "packets", "score"):
@@ -397,6 +411,8 @@ def main(argv=None, *, backend_factory=native_backend, source_check=verify_sourc
 
     args = parser.parse_args(argv)
     try:
+        # CLI callers cannot supply a backend or authorize data by supplying a handoff.
+        _require_fixture_backend(backend_factory)
         handoff = load_e14_handoff(args.handoff, args.lock_sha256)
         source_check(handoff)
         if args.action == "check":

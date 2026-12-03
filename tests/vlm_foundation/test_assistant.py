@@ -285,6 +285,20 @@ def test_context_without_trusted_binding_or_wrong_policy_never_dispatches():
     assert backend.prepare_count == backend.generate_count == 0
 
 
+def test_vqa_without_snapshot_rejects_generated_attributes():
+    p = profile()
+    req = request_for(p, operation=c.Operation.VQA, offline=False)
+    observations = (c.AttributeObservation(attribute_id="ear_shape", visibility=c.Visibility.UNKNOWN, value=None),)
+    backend = ScriptedBackend(valid_raw(observations=observations))
+
+    result = adapter(backend, p, scope=AssistantScope(POLICY)).execute(req, profile=p)
+
+    assert backend.generate_count == 1
+    assert result.status is c.BranchOutcome.INVALID_OUTPUT
+    assert result.error.code is c.ErrorCode.INVALID_OUTPUT
+    assert result.generated is c.MISSING
+
+
 def test_snapshot_only_vqa_cannot_overwrite_shared_attributes():
     p = profile()
     req = request_for(p)

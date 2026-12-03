@@ -517,6 +517,6 @@ class AssistantAdapter:
         if any(len(text) > limits.max_answer_chars for text in (generated.answer_vi, generated.abstention_reason)
                if text is not None):
             return finish(c.ErrorCode.INVALID_OUTPUT)
-        if request.intermediate_attributes is not None and generated.attributes:
+        if request.operation is c.Operation.VQA and generated.attributes:
             return finish(c.ErrorCode.INVALID_OUTPUT)
         return finish(content=generated)
