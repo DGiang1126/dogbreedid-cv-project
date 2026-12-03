@@ -59,6 +59,10 @@ def _normalized_question(question: str) -> str:
     return " ".join(unicodedata.normalize("NFC", question).casefold().split()).rstrip("?.! ")
 
 
+def _default_observation(question: str) -> bool:
+    return _normalized_question(question) in _OBSERVATION_QUESTIONS
+
+
 def _default_lookup(question: str) -> LookupIntent:
     normalized = _normalized_question(question)
     if normalized in _IMAGE_QUESTIONS:
@@ -202,7 +206,9 @@ class IntegrationController:
     def __init__(
         self, *, mapping: c.CanonicalMapping, comparison: ComparisonBinding | None = None,
         assistant: AssistantBinding | None = None, queue_limit: int = 2,
-        clock: Callable[[], float] = monotonic, lookup_intent: Callable[[str], LookupIntent] = _default_lookup,
+        clock: Callable[[], float] = monotonic,
+        lookup_intent: Callable[[str], LookupIntent | str] = _default_lookup,
+        observation_intent: Callable[[str], bool] = _default_observation,
         worker: Callable[[c.WorkerJob], c.WorkerReply] | None = None,
     ) -> None:
         """Configure at most one trusted profile per branch.
@@ -210,7 +216,9 @@ class IntegrationController:
         queue_limit bounds waiting jobs per branch and device. run_next() claims
         one job across both branches for the device. The optional worker seam
         receives only Contract 05 jobs and replaces in-process adapter execution.
-        It returns only once the job has stopped using the device.
+        It returns only once the job has stopped using the device. Intent
+        callbacks are trusted server functions. A lookup may return a fixed
+        controller message when the verified knowledge scope cannot answer.
         """
         if type(mapping) is not c.CanonicalMapping or type(queue_limit) is not int or queue_limit < 1:
             raise ValueError("a validated mapping and positive queue limit are required")
@@ -231,6 +239,7 @@ class IntegrationController:
         self._queue_limit = queue_limit
         self._clock = clock
         self._lookup_intent = lookup_intent
+        self._observation_intent = observation_intent
         self._worker = worker
         self._lock = Lock()
         self._sessions: dict[SessionHandle, _Session] = {}
@@ -299,14 +308,20 @@ class IntegrationController:
 
     def complete_cnn(self, handle: SessionHandle, ticket: CNNInput, prediction: Mapping | None) -> bool:
         """Bind the server CNN result once. None represents a service error."""
+        return self.publish_cnn_result(handle, ticket, prediction) is not None
+
+    def publish_cnn_result(
+        self, handle: SessionHandle, ticket: CNNInput, prediction: Mapping | None,
+    ) -> int | None:
+        """Return the committed revision for delivery by the server callback."""
         with self._lock:
             session = self._sessions.get(handle)
             if session is None or session.cnn_input is None or session.cnn_input is not ticket:
-                return False
+                return None
             decision = _CNN_ERROR
             if prediction is not None:
                 if prediction.get("image_digest") != ticket.image.image_digest or prediction.get("mode") != ticket.mode.value:
-                    return False
+                    return None
                 try:
                     status = c.CNNStatus(prediction.get("status"))
                     decision = c.CNNDecisionSnapshot(
@@ -317,7 +332,20 @@ class IntegrationController:
                     decision = _CNN_ERROR
             self._invalidate(session)
             session.cnn = decision
-            return True
+            return session.revision
+
+    def cnn_explanation_input(self, handle: SessionHandle) -> tuple[CNNInput, c.CNNDecisionSnapshot, int]:
+        """Capture the current CNN inputs for an explanation outside the lock."""
+        with self._lock:
+            session = self._sessions[handle]
+            if session.image is None or session.cnn.state is not c.CNNState.DECIDED:
+                raise c.ContractError("an explanation requires a current CNN decision")
+            return CNNInput(session.image, session.mode), session.cnn, session.revision
+
+    def is_current(self, handle: SessionHandle, revision: int) -> bool:
+        with self._lock:
+            session = self._sessions.get(handle)
+            return session is not None and session.revision == revision
 
     def view(self, handle: SessionHandle) -> IntegrationView:
         with self._lock:
@@ -396,7 +424,7 @@ class IntegrationController:
                 unicodedata.category(char) in {"Cc", "Cf", "Cs"} and char not in "\t\n\r" for char in question
             ):
                 return self._invalid_input(request_id, "Câu hỏi không hợp lệ.")
-            if session.cnn.status is not c.CNNStatus.ACCEPT and _normalized_question(question) not in _OBSERVATION_QUESTIONS:
+            if session.cnn.status is not c.CNNStatus.ACCEPT and not self._observation_intent(question):
                 return _state(
                     c.RuntimeStatus.DISABLED, request_id, reason=c.ErrorCode.POLICY_BLOCKED, message=_OBSERVATION_BLOCK,
                 )
@@ -487,17 +515,19 @@ class IntegrationController:
             return None
         return session
 
-    def _bind_assistant(self, work: _Work) -> BoundAssistantCall | None:
+    def _bind_assistant(self, work: _Work) -> BoundAssistantCall | str:
         assert self._assistant is not None
         status = work.request.cnn_decision.status
         question = work.question if status is c.CNNStatus.ACCEPT else None
-        if question is not None and _normalized_question(question) in _OBSERVATION_QUESTIONS:
+        if question is not None and self._observation_intent(question):
             question = None
         intent = self._lookup_intent(question) if question is not None else _EMPTY_LOOKUP
+        if type(intent) is str:
+            return intent
         if type(intent) is not LookupIntent or intent.explicit_class_ids:
             raise c.ContractError("lookup requires server-confirmed question spans")
         if intent.kind is LookupKind.UNRESOLVED:
-            return None
+            return "Vui lòng cung cấp tên giống cụ thể để tra cứu."
 
         cnn_context = None if status is None else c.AllowedCNNContext(status=status)
         if intent.kind is LookupKind.IMAGE_ONLY:
@@ -529,12 +559,10 @@ class IntegrationController:
                 )
                 c.validate_zero_shot_request(payload, profile=profile, prompts=prompts)
             else:
-                bound = self._bind_assistant(work)
-                if bound is None:
-                    return self._finish(work, _state(
-                        c.RuntimeStatus.DISABLED, request.request_id,
-                        message="Vui lòng cung cấp tên giống cụ thể để tra cứu.",
-                    ))
+                route = self._bind_assistant(work)
+                if isinstance(route, str):
+                    return self._finish(work, _state(c.RuntimeStatus.DISABLED, request.request_id, message=route))
+                bound = route
                 payload = bound.request
                 retrieval_status = payload.context_provenance.retrieval_status
                 if retrieval_status in _KB_RESPONSES:
