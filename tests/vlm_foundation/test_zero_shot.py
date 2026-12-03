@@ -205,30 +205,121 @@ def test_run_all_is_blocked_before_research_side_effects(monkeypatch, capsys, vi
     assert "approval" in message and "protocol lock" in message and "data scope" in message
 
 
-@pytest.mark.parametrize("backend_kwargs", [{}, {"local_files_only": True}], ids=["default", "explicit"])
-def test_siglip2_loaders_are_local_only(monkeypatch, backend_kwargs):
+class _MissingSnapshot(OSError):
+    pass
+
+
+@pytest.fixture
+def siglip_loaders(monkeypatch):
     transformers = ModuleType("transformers")
     transformers.AutoProcessor = Mock()
     transformers.AutoModel = Mock()
     monkeypatch.setitem(sys.modules, "transformers", transformers)
+    hub = ModuleType("huggingface_hub")
+    hub.snapshot_download = Mock()
+    errors = ModuleType("huggingface_hub.errors")
+    errors.LocalEntryNotFoundError = _MissingSnapshot
+    monkeypatch.setitem(sys.modules, "huggingface_hub", hub)
+    monkeypatch.setitem(sys.modules, "huggingface_hub.errors", errors)
+    return transformers, hub.snapshot_download
+
+
+def _snapshot_dir(tmp_path, model_id, revision):
+    return tmp_path / ("models--" + model_id.replace("/", "--")) / "snapshots" / revision
+
+
+@pytest.mark.parametrize("backend_kwargs", [{}, {"local_files_only": True}], ids=["default", "explicit"])
+def test_siglip2_loaders_are_local_only(siglip_loaders, tmp_path, backend_kwargs):
+    transformers, download = siglip_loaders
     profile = f.make_profile()
+    profile = replace(profile, tokenizer_revision=profile.model.processor_revision)
+    processor = _snapshot_dir(tmp_path, profile.model.model_id, profile.model.processor_revision)
+    model = _snapshot_dir(tmp_path, profile.model.model_id, profile.model.model_revision)
+    processor.mkdir(parents=True)
+    model.mkdir()
+    download.side_effect = [str(processor), str(model)]
     backend = Siglip2Backend(**backend_kwargs)
 
     backend._ensure_processor(profile)
     backend._load_model(profile, None)
 
+    assert [call.kwargs for call in download.call_args_list] == [
+        {"repo_id": profile.model.model_id, "revision": revision, "local_files_only": True}
+        for revision in (profile.model.processor_revision, profile.model.model_revision)
+    ]
     transformers.AutoProcessor.from_pretrained.assert_called_once_with(
-        profile.model.model_id,
-        revision=profile.model.processor_revision,
-        local_files_only=True,
+        str(processor.resolve()), local_files_only=True, trust_remote_code=False,
+    )
+    transformers.AutoModel.from_pretrained.assert_called_once_with(
+        str(model.resolve()), local_files_only=True, trust_remote_code=False,
+    )
+
+
+@pytest.mark.parametrize("problem", ["missing", "wrong_revision", "wrong_repo", "nonexistent_directory"])
+def test_siglip2_snapshot_resolution_does_not_fallback(siglip_loaders, tmp_path, problem):
+    transformers, download = siglip_loaders
+    profile = f.make_profile()
+    profile = replace(profile, tokenizer_revision=profile.model.processor_revision)
+    if problem == "missing":
+        download.side_effect = _MissingSnapshot
+    else:
+        model_id = "fixture/other" if problem == "wrong_repo" else profile.model.model_id
+        revision = "0" * 40 if problem == "wrong_revision" else profile.model.processor_revision
+        snapshot = _snapshot_dir(tmp_path, model_id, revision)
+        if problem != "nonexistent_directory":
+            snapshot.mkdir(parents=True)
+        download.return_value = str(snapshot)
+
+    with pytest.raises(c.ContractError) as caught:
+        Siglip2Backend()._ensure_processor(profile)
+    assert caught.value.code is c.ErrorCode.MODEL_UNAVAILABLE
+    download.assert_called_once_with(repo_id=profile.model.model_id, revision=profile.model.processor_revision,
+                                     local_files_only=True)
+    transformers.AutoProcessor.from_pretrained.assert_not_called()
+    transformers.AutoModel.from_pretrained.assert_not_called()
+
+
+def test_siglip2_rejects_wrong_tokenizer_revision_before_reusing_loaded_model(siglip_loaders):
+    transformers, download = siglip_loaders
+    profile = f.make_profile()
+    assert profile.tokenizer_revision != profile.model.processor_revision
+    backend = Siglip2Backend()
+    backend._loaded_key = (profile.model.model_id, profile.model.model_revision, profile.model.processor_revision,
+                           profile.device, profile.dtype)
+    backend._processor = object()
+    backend._model = object()
+    for load in (backend._ensure_processor, backend._ensure_loaded):
+        with pytest.raises(c.ContractError) as caught:
+            load(profile)
+        assert caught.value.code is c.ErrorCode.INVALID_SNAPSHOT
+    download.assert_not_called()
+    transformers.AutoProcessor.from_pretrained.assert_not_called()
+
+
+def test_siglip2_explicit_online_mode_preserves_revision_arguments(siglip_loaders):
+    transformers, download = siglip_loaders
+    profile = f.make_profile()
+    profile = replace(profile, tokenizer_revision=profile.model.processor_revision)
+    backend = Siglip2Backend(local_files_only=False)
+    backend._ensure_processor(profile)
+    backend._load_model(profile, None)
+    download.assert_not_called()
+    transformers.AutoProcessor.from_pretrained.assert_called_once_with(
+        profile.model.model_id, revision=profile.model.processor_revision, local_files_only=False,
         trust_remote_code=False,
     )
     transformers.AutoModel.from_pretrained.assert_called_once_with(
-        profile.model.model_id,
-        revision=profile.model.model_revision,
-        local_files_only=True,
+        profile.model.model_id, revision=profile.model.model_revision, local_files_only=False,
         trust_remote_code=False,
     )
+
+
+def test_fgclip2_gate_blocks_before_hub_resolution(siglip_loaders):
+    _, download = siglip_loaders
+    with pytest.raises(c.ContractError, match="requires leader security approval") as caught:
+        FgClip2Backend()._load_model(f.make_profile(), None)
+    assert caught.value.code is c.ErrorCode.MODEL_UNAVAILABLE
+    download.assert_not_called()
 
 
 def test_cohort_scorer_and_paired_statistics():

@@ -359,14 +359,53 @@ class _BaseHFEncoderBackend:
 class Siglip2Backend(_BaseHFEncoderBackend):
     """Native SigLIP 2 backend, local-only by default and without remote code."""
 
+    @staticmethod
+    def _check_tokenizer_revision(profile: c.ApprovedProfile) -> None:
+        if profile.tokenizer_revision not in (None, profile.model.processor_revision):
+            raise c.ContractError(
+                "SigLIP 2 loads its tokenizer from the pinned processor snapshot",
+                c.ErrorCode.INVALID_SNAPSHOT,
+            )
+
+    def _pretrained_source(self, model_id: str, revision: str) -> tuple[str, dict[str, str]]:
+        if not self._local_files_only:
+            return model_id, {"revision": revision}
+
+        from huggingface_hub import snapshot_download
+        from huggingface_hub.errors import LocalEntryNotFoundError
+
+        try:
+            snapshot = Path(snapshot_download(repo_id=model_id, revision=revision, local_files_only=True)).resolve()
+        except LocalEntryNotFoundError as exc:
+            raise c.ContractError("Pinned SigLIP 2 snapshot is missing from the local cache",
+                                  c.ErrorCode.MODEL_UNAVAILABLE) from exc
+        expected = ("models--" + model_id.replace("/", "--"), "snapshots", revision)
+        if snapshot.parts[-3:] != expected or not snapshot.is_dir():
+            raise c.ContractError("SigLIP 2 cache did not resolve the exact pinned snapshot",
+                                  c.ErrorCode.MODEL_UNAVAILABLE)
+        # Some tokenizer loaders query Hub metadata for a repo ID even when
+        # local_files_only is set. A concrete directory avoids that path.
+        return str(snapshot), {}
+
+    def _ensure_loaded(self, profile: c.ApprovedProfile) -> tuple[Any, Any]:
+        self._check_tokenizer_revision(profile)
+        return super()._ensure_loaded(profile)
+
+    def _ensure_processor(self, profile: c.ApprovedProfile) -> Any:
+        self._check_tokenizer_revision(profile)
+        source, options = self._pretrained_source(profile.model.model_id, profile.model.processor_revision)
+        from transformers import AutoProcessor
+
+        return AutoProcessor.from_pretrained(
+            source, **options, local_files_only=self._local_files_only, trust_remote_code=False,
+        )
+
     def _load_model(self, profile: c.ApprovedProfile, torch_mod: Any) -> Any:
+        source, options = self._pretrained_source(profile.model.model_id, profile.model.model_revision)
         from transformers import AutoModel
 
         return AutoModel.from_pretrained(
-            profile.model.model_id,
-            revision=profile.model.model_revision,
-            local_files_only=self._local_files_only,
-            trust_remote_code=False,
+            source, **options, local_files_only=self._local_files_only, trust_remote_code=False,
         )
 
     def _extract_text_features(self, model: Any, text_inputs: Mapping[str, Any]) -> Any:
