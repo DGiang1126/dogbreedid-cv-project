@@ -142,6 +142,20 @@ CSS = """
 """
 
 
+def format_prediction(prediction: dict) -> tuple:
+    latency = f"{prediction['latency_ms']:.1f} ms"
+    if prediction.get("status") == STATUS_OOD_REJECT:
+        return (f"🚫 **OOD REJECT** · {OOD_MESSAGE}", "", "", latency, {}, None, "")
+    if prediction["accepted"]:
+        status = "✅ **ACCEPT** · Mô hình đủ tự tin để đưa ra dự đoán."
+        breed = prediction["name"]
+    else:
+        status = "⚠️ **E7 REJECT** · Mô hình chưa đủ tự tin để đưa ra kết luận. Top-5 chỉ để tham khảo."
+        breed = "Chưa đủ tự tin để kết luận"
+    return (status, breed, f"{prediction['confidence'] * 100:.2f}%",
+            latency, prediction["top5"], None, "")
+
+
 class DemoController:
     """Translate service results to UI updates without sharing session state."""
 
@@ -243,19 +257,7 @@ class DemoController:
                 digest_ready.set_result(digest)
             prediction = self.service.predict_image(image, digest, mode)
             prediction["revision"] = revision
-            latency = f"{prediction['latency_ms']:.1f} ms"
-            if prediction.get("status") == STATUS_OOD_REJECT:
-                # Out of scope: no Top-1, confidence, Top-5 or Grad-CAM is shown.
-                updates = (f"🚫 **OOD REJECT** · {OOD_MESSAGE}", "", "", latency, {}, None, "", prediction)
-            else:
-                if prediction["accepted"]:
-                    status = "✅ **ACCEPT** · Mô hình đủ tự tin để đưa ra dự đoán."
-                    breed = prediction["name"]
-                else:
-                    status = "⚠️ **E7 REJECT** · Mô hình chưa đủ tự tin để đưa ra kết luận. Top-5 chỉ để tham khảo."
-                    breed = "Chưa đủ tự tin để kết luận"
-                updates = (status, breed, f"{prediction['confidence'] * 100:.2f}%",
-                           latency, prediction["top5"], None, "", prediction)
+            updates = (*format_prediction(prediction), prediction)
         except DemoError as exc:
             updates = self._empty_results(f"⚠️ {exc}")
         except Exception:

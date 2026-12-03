@@ -14,6 +14,7 @@ import logging
 from pathlib import Path
 import sys
 from threading import Event, Lock, Thread
+from types import MappingProxyType
 from typing import TYPE_CHECKING
 
 from app import vlm_integration as integration
@@ -113,6 +114,10 @@ def _load_assistant(
         raise c.ContractError("assistant mapping differs from CNN mapping", c.ErrorCode.MAPPING_MISMATCH)
     knowledge = AssistantKnowledgeClient(release, trusted_profile=profile, tokenizer=adapters)
     adapters.assistant_profile = profile
+    adapters.citation_sources = MappingProxyType({
+        source.source_id: source for source in release.knowledge.data.sources
+        if source.source_id in release.reviewed_sources
+    })
 
     def adapter(scope):
         return AssistantAdapter(adapters, trusted_profile=profile, scope=scope)
@@ -146,6 +151,7 @@ class _NativeAdapters:
 
     def __init__(self, qwen_model_dir: Path | None, cnn_reserve_mib: int) -> None:
         self.assistant_profile: c.ApprovedProfile | None = None
+        self.citation_sources: Mapping[str, c.SourceRecord] = MappingProxyType({})
         self._qwen_model_dir = qwen_model_dir
         self._cnn_reserve_mib = cnn_reserve_mib
         self._comparison: ZeroShotAdapter | None = None
@@ -246,6 +252,13 @@ class CNNPrediction:
 
     revision: int
     prediction: dict
+
+
+@dataclass(frozen=True, slots=True)
+class CNNPreview:
+    revision: int
+    original: Image
+    preprocessed: Image
 
 
 @dataclass(frozen=True, slots=True)
@@ -357,8 +370,33 @@ class NativeRuntime:
                 self._wakeup.set()
             return state
 
-    def predict(self, session: integration.SessionHandle) -> CNNPrediction | None:
-        ticket = self._controller.begin_cnn(session)
+    @property
+    def citation_sources(self) -> Mapping[str, c.SourceRecord]:
+        return self._adapters.citation_sources
+
+    @property
+    def canonical_names(self) -> Mapping[int, str]:
+        return self._mapping.names
+
+    def preview(self, session: integration.SessionHandle, revision: int) -> CNNPreview | None:
+        selected = self._controller.cnn_preview_input(session)
+        if selected is None or selected[1] != revision:
+            return None
+        ticket, _ = selected
+        original = _pil_rgb(ticket.image)
+        prepared = self._cnn.preview(original, ticket.mode.value)
+        return CNNPreview(revision, original, prepared) if self.is_current(session, revision) else None
+
+    def begin_prediction(self, session: integration.SessionHandle) -> integration.CNNInput:
+        return self._controller.begin_cnn(session)
+
+    def predict(
+        self, session: integration.SessionHandle, *, ticket: integration.CNNInput | None = None,
+    ) -> CNNPrediction | None:
+        if ticket is None:
+            ticket = self.begin_prediction(session)
+        elif not self._controller.owns_cnn_ticket(session, ticket):
+            return None
         digest, mode = ticket.image.image_digest, ticket.mode.value
         try:
             prediction = self._cnn.predict_image(_pil_rgb(ticket.image), digest, mode)
@@ -393,9 +431,11 @@ class NativeRuntime:
             if self._mapping.names[class_id] != prediction.get("name"):
                 raise c.ContractError("CNN class ID and canonical name differ", c.ErrorCode.MAPPING_MISMATCH)
 
-    def explain(self, session: integration.SessionHandle) -> CNNExplanation | None:
+    def explain(self, session: integration.SessionHandle, *, expected_revision: int | None = None) -> CNNExplanation | None:
         """Use only the current CNN decision and RGB buffer for Grad-CAM."""
         ticket, decision, revision = self._controller.cnn_explanation_input(session)
+        if expected_revision is not None and revision != expected_revision:
+            return None
         digest, mode = ticket.image.image_digest, ticket.mode.value
         prediction = {"status": decision.status.value, "mode": mode, "image_digest": digest}
         if decision.class_id is not None:

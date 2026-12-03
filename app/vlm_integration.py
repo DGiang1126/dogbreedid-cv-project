@@ -334,6 +334,18 @@ class IntegrationController:
             session.cnn = decision
             return session.revision
 
+    def cnn_preview_input(self, handle: SessionHandle) -> tuple[CNNInput, int] | None:
+        with self._lock:
+            session = self._sessions.get(handle)
+            if session is None or session.image is None:
+                return None
+            return CNNInput(session.image, session.mode), session.revision
+
+    def owns_cnn_ticket(self, handle: SessionHandle, ticket: CNNInput) -> bool:
+        with self._lock:
+            session = self._sessions.get(handle)
+            return session is not None and session.cnn_input is ticket
+
     def cnn_explanation_input(self, handle: SessionHandle) -> tuple[CNNInput, c.CNNDecisionSnapshot, int]:
         """Capture the current CNN inputs for an explanation outside the lock."""
         with self._lock:

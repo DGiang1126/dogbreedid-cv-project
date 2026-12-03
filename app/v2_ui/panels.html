@@ -1,0 +1,96 @@
+<div class="dbv2">
+  <header class="dbv2-hero">
+    <div>
+      <h1>DogBreedID V2</h1>
+      <p>Nhận diện giống chó và phân tích ảnh</p>
+    </div>
+    <span class="dbv2-hero-detail">30 giống được hỗ trợ · Xử lý cục bộ</span>
+  </header>
+
+  <main class="dbv2-stack">
+    <section class="dbv2-card" aria-labelledby="cnn-title">
+      <header class="dbv2-card-head">
+        <div>
+          <h2 id="cnn-title">Phân loại giống chó</h2>
+          <p>Kết quả chính từ CNN E4 với kiểm tra độ tin cậy và phạm vi ảnh.</p>
+        </div>
+      </header>
+      <div class="dbv2-grid">
+        <div class="dbv2-input">
+          <label class="dbv2-file">
+            <span class="dbv2-picker">Chọn ảnh</span>
+            <input data-role="file" aria-label="Chọn ảnh" type="file" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp">
+            <span class="dbv2-filename" data-role="filename">Chưa chọn tệp</span>
+            <small>JPG, PNG hoặc WebP · Tối đa 10 MB</small>
+          </label>
+          <fieldset class="dbv2-mode">
+            <legend>Chế độ xử lý ảnh</legend>
+            <label><input type="radio" name="dbv2-mode" value="standard" checked> Chuẩn E4</label>
+            <label><input type="radio" name="dbv2-mode" value="fit"> Giữ trọn ảnh</label>
+          </fieldset>
+          <div class="dbv2-previews">
+            <figure class="dbv2-figure">
+              <div class="dbv2-image"><img data-role="original" alt="Ảnh gốc đã tải lên" hidden><span>Chưa có ảnh</span></div>
+              <figcaption>Ảnh gốc</figcaption>
+            </figure>
+            <figure class="dbv2-figure">
+              <div class="dbv2-image"><img data-role="preprocessed" alt="Ảnh đầu vào CNN sau tiền xử lý" hidden><span>Chưa có ảnh</span></div>
+              <figcaption>Đầu vào CNN · 224 × 224</figcaption>
+            </figure>
+          </div>
+          <div class="dbv2-actions">
+            <button type="button" data-role="predict" class="dbv2-primary" disabled>Phân loại</button>
+            <button type="button" data-role="clear">Xóa ảnh</button>
+          </div>
+          <p class="dbv2-notice" data-role="upload-notice" aria-live="polite"></p>
+        </div>
+        <div class="dbv2-result">
+          <p class="dbv2-status" data-role="cnn-status" aria-live="polite">Tải ảnh lên rồi nhấn Phân loại.</p>
+          <div data-role="cnn-summary"></div>
+          <ol class="dbv2-rank" data-role="cnn-top5" aria-label="Top 5 CNN"></ol>
+          <div class="dbv2-explain">
+            <button type="button" data-role="explain" disabled>Xem Grad-CAM</button>
+            <p class="dbv2-notice" data-role="explain-notice" aria-live="polite"></p>
+            <img class="dbv2-overlay" data-role="overlay" alt="Bản đồ Grad-CAM của dự đoán CNN" hidden>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <div class="dbv2-grid dbv2-optional">
+      <section class="dbv2-card" aria-labelledby="comparison-title">
+        <header class="dbv2-card-head">
+          <div><h2 id="comparison-title">Đối chiếu với SigLIP 2</h2><p>E12-A · Name Bank name-1</p></div>
+        </header>
+        <div class="dbv2-actions">
+          <button type="button" data-role="comparison" disabled>Đối chiếu với CNN</button>
+          <span class="dbv2-chip" data-role="comparison-status" aria-live="polite">Chưa chạy</span>
+        </div>
+        <div data-role="comparison-panel"></div>
+      </section>
+
+      <section class="dbv2-card" aria-labelledby="assistant-title">
+        <header class="dbv2-card-head">
+          <div>
+            <h2 id="assistant-title">Trợ lý hình ảnh</h2>
+            <p>Qwen3-VL Single-pass V8 · KB V1 về đặc điểm hình thái</p>
+          </div>
+        </header>
+        <label class="dbv2-question">
+          <span>Câu hỏi</span>
+          <textarea data-role="question" rows="2" maxlength="1000" placeholder="Hỏi về ảnh hoặc tra cứu đặc điểm giống chó"></textarea>
+        </label>
+        <div class="dbv2-suggestions" aria-label="Câu hỏi gợi ý">
+          <button type="button" data-question="Chó trong ảnh thuộc giống gì?">Giống chó trong ảnh</button>
+          <button type="button" data-question="Siberian Husky có đặc điểm gì?">Đặc điểm Siberian Husky</button>
+        </div>
+        <div class="dbv2-actions">
+          <button type="button" data-role="ask" class="dbv2-primary" disabled>Gửi câu hỏi</button>
+          <button type="button" data-role="observe" disabled>Mô tả ảnh</button>
+          <span class="dbv2-chip" data-role="assistant-status" aria-live="polite">Chưa chạy</span>
+        </div>
+        <div data-role="assistant-panel"></div>
+      </section>
+    </div>
+  </main>
+</div>
