@@ -1,0 +1,22 @@
+{
+  "phase": "pilot",
+  "revision": "pilot16-reduced-local-plan-v1",
+  "comparison_group": "pilot40_comparison_20261130T160552Z_9f2b2778",
+  "base_config_sha256": "6ca7b8227c48ea21cb695c195bb0b2e804da813cec47633e78db8825dc742bc7",
+  "profile_config_sha256": "cd2c4c6c6a47c812356cb110e92c85d31d5f0e72f3e080f372b025ad4eb5b531",
+  "original_pending_manifest_sha256": "d2e9710e148173bc73a3da0a1f332d852dc8b433e0858cf143281c0c4673c981",
+  "comparison_image_ids": ["P40-I04", "P40-I13", "P40-I25", "P40-I11", "P40-O01", "P40-O05", "P40-N02", "P40-N04"],
+  "continuation_image_ids": ["P40-I17", "P40-I01", "P40-I27", "P40-I18", "P40-I07", "P40-I23", "P40-O04", "P40-N01"],
+  "selection_method": "Preserve comparison 4/2/2. From original seeded image order, take first unselected canonical member of each of six absent morphological groups, first remaining outside dog, first remaining non-dog. No model result or expected answer used to choose image IDs.",
+  "canonical_group_ids": {
+    "G1": "P40-I01", "G2": "P40-I04", "G3": "P40-I07", "G4": "P40-I11", "G5": "P40-I13",
+    "G6": "P40-I17", "G7": "P40-I18", "G8": "P40-I23", "G9": "P40-I25", "G10": "P40-I27"
+  },
+  "expected_total_images": 16,
+  "expected_total_questions": 48,
+  "expected_continuation_images": 8,
+  "expected_continuation_questions": 24,
+  "questions_per_image": 3,
+  "aggregation_rule": "After the fixed comparison selects a candidate, use only its A/B traces on the 8 comparison images plus A/B traces of the same profile/pipeline on the 8 disjoint continuation images. Preserve both subrun IDs and failures; no repeat inference and no relabelling of evidence. Report the selection-subset reuse and development-only limitation.",
+  "formal_enabled": false
+}

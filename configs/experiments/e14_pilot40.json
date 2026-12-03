@@ -1,0 +1,69 @@
+{
+  "phase": "pilot",
+  "state": "local_development_candidate_not_formal_lock",
+  "revision": "pilot40-candidate-20261130-v1",
+  "image_count": 40,
+  "questions_per_image": 3,
+  "input_pins": {
+    "pilot_images.ndjson": "d2e9710e148173bc73a3da0a1f332d852dc8b433e0858cf143281c0c4673c981",
+    "questions.ndjson": "c281fbcb8cdef4913f053b05f9385f16ad22e288369c5c93e9615b41efebf639",
+    "question_plan.json": "eed707812acdbaf7378e9f7f487ff46288e075d3c1715c9715032eee27d67409"
+  },
+  "mapping_sha256": "d86b3a3a232babea289070299727d20d56b8f1607593ce1aaf8b174465690c3c",
+  "kb_manifest_sha256": "7adcb27532c50dfe6e1896517071133a02b1a9593acbd1e168c4d0c066c5449b",
+  "kb_sha256": "baaa9742278ba30d27de6a73d31ac7b47f58f5b52ed171cb0f783f00d74b46f5",
+  "model_id": "Qwen/Qwen3-VL-2B-Instruct",
+  "model_revision": "89644892e4d85e24eaac8bacfd4f463576704203",
+  "profile_config_sha256": "cd2c4c6c6a47c812356cb110e92c85d31d5f0e72f3e080f372b025ad4eb5b531",
+  "limits": {
+    "max_image_pixels": 25000000,
+    "min_visual_pixels": 65536,
+    "max_visual_pixels": 262144,
+    "max_question_chars": 1000,
+    "max_input_tokens": 2048,
+    "max_context_tokens": 512,
+    "max_new_tokens": 512,
+    "max_answer_chars": 2000,
+    "max_raw_output_bytes": 65536,
+    "timeout_ms": 120000
+  },
+  "device": "cuda:0",
+  "dtype": "bfloat16",
+  "batch_size": 1,
+  "concurrency": 1,
+  "cnn_context": null,
+  "order_seed": 20261130,
+  "staged_comparison": {
+    "image_ids": ["P40-I04", "P40-I13", "P40-I25", "P40-I11", "P40-O01", "P40-O05", "P40-N02", "P40-N04"],
+    "selection": "First four canonical, first two outside and first two non-dog IDs in the fixed seeded order; selected by group/ID only, not model outputs.",
+    "expected_images": 8,
+    "expected_questions": 24,
+    "minimum_valid_fraction_each_variant": 0.75,
+    "technical_selection_rule": "Require both A/B >= minimum, prefer larger lower-of-A/B validated-result count, then larger total validated results, then complete eight-attribute slot counts, then lower median new-image latency, then single-pass for exact ties. Not formal VQA/deployment acceptance. Run the selected pipeline independently on the whole 40/120 cohort."
+  },
+  "generation_constraint": "contract04-json-schema-native-v3-consistent-disposition-proposal (LM Format Enforcer 0.11.3, native tokenizer alphabet initialized before parsing, conditional disposition, strict final validation, no output repair)",
+  "design": {
+    "single_pass": "attributes_and_vqa per image/question/condition",
+    "multi_pass": "one KB-free attributes invocation per image; reuse exact validated snapshot across all questions and both conditions; no VQA if extraction fails",
+    "A": "E14-A, empty KB",
+    "B": "E14-B, pinned KB using question-derived intent",
+    "order": "seeded image order; alternate pipeline and A/B order by image/question index",
+    "expected_question_slots_per_pipeline_condition": 120,
+    "max_model_invocations": 520,
+    "retry_invalid_outputs": false,
+    "stop_on_resource_or_integrity_failure": true,
+    "early_engineering_schema_check": {
+      "completed_images": 8,
+      "minimum_valid_fraction_per_variant": 0.75,
+      "rule": "At least one candidate pipeline must meet this proposed engineering feasibility level on both paired variants; otherwise stop the revision for review. Not a formal quality/deployment threshold."
+    },
+    "warmup": "one separate synthetic cold invocation with no KB; not counted in pilot"
+  },
+  "restrictions": {
+    "requires_explicit_local_development_scope_confirmation": true,
+    "formal_enabled": false,
+    "official_test_enabled": false,
+    "read_scorer_records_in_evaluator": false,
+    "train_or_finetune": false
+  }
+}

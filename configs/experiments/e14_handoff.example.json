@@ -1,0 +1,19 @@
+{
+  "lock_ref": null,
+  "scope_ref": null,
+  "protocol_revision": null,
+  "git_sha": null,
+  "environment_ref": null,
+  "benchmark_warmups": null,
+  "files": {
+    "config_a": {"path": "e14a_locked.yaml", "sha256": null},
+    "config_b": {"path": "e14b_locked.yaml", "sha256": null},
+    "manifest": {"path": "evaluation/images.ndjson", "sha256": null},
+    "questions": {"path": "evaluation/questions.ndjson", "sha256": null},
+    "question_policy": {"path": "evaluation/question_policy.json", "sha256": null},
+    "audit": {"path": "evaluation/audit.md", "sha256": null},
+    "annotations": {"path": "scorer/annotations.ndjson", "sha256": null},
+    "rubric": {"path": "scorer/rubric.md", "sha256": null},
+    "review_plan": {"path": "scorer/review_plan.json", "sha256": null}
+  }
+}

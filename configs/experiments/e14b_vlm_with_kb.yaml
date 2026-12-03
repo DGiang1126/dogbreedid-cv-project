@@ -1,0 +1,39 @@
+# Single-pass proposal from Pilot-16. H3 and the staged lock supply the pending pins.
+experiment_id: E14-B
+phase: formal
+status: draft
+shared:
+  lock_ref: null
+  pipeline: single_pass
+  cnn_context: null
+  order_seed: 20261130
+  profile_id: qwen3vl-e14-single-pass-v8
+  profile_approval_ref: null
+  profile_config_sha256: cd2c4c6c6a47c812356cb110e92c85d31d5f0e72f3e080f372b025ad4eb5b531
+  model:
+    model_id: Qwen/Qwen3-VL-2B-Instruct
+    model_revision: 89644892e4d85e24eaac8bacfd4f463576704203
+    processor_revision: 89644892e4d85e24eaac8bacfd4f463576704203
+  tokenizer_revision: 89644892e4d85e24eaac8bacfd4f463576704203
+  device: cuda:0
+  dtype: bfloat16
+  limits:
+    max_image_pixels: 25000000
+    min_visual_pixels: 65536
+    max_visual_pixels: 262144
+    max_question_chars: 1000
+    max_input_tokens: 2048
+    max_context_tokens: 512
+    max_new_tokens: 512
+    max_answer_chars: 2000
+    max_raw_output_bytes: 65536
+    timeout_ms: 120000
+  mapping_sha256: d86b3a3a232babea289070299727d20d56b8f1607593ce1aaf8b174465690c3c
+  manifest_sha256: null
+  questions_sha256: null
+  annotations_sha256: null
+  rubric_version: null
+  policy_plan_sha256: null
+knowledge:
+  release_manifest_sha256: 7adcb27532c50dfe6e1896517071133a02b1a9593acbd1e168c4d0c066c5449b
+  snapshot_sha256: baaa9742278ba30d27de6a73d31ac7b47f58f5b52ed171cb0f783f00d74b46f5

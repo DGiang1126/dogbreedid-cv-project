@@ -1,4 +1,6 @@
 # Byte hashes in VLM snapshots are computed over the repository's LF bytes.
+configs/experiments/e14_pilot40.json text eol=lf
+configs/experiments/e14_pilot16_continuation.json text eol=lf
 data/metadata/class_mapping.json text eol=lf
 data/knowledge/vlm/*.json text eol=lf
 outputs/research/vlm/task08_04/kb_source_review.json text eol=lf
