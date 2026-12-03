@@ -882,6 +882,14 @@ def _run_experiment_on_cohort(
 
 
 def cmd_run_all(device_arg: str, bootstrap_replicates: int) -> None:
+    """Block the research workflow while it awaits authorization."""
+    raise c.ContractError(
+        "run-all research execution is locked until leader approval, "
+        "a valid protocol lock, and an approved data scope are in place.",
+        c.ErrorCode.POLICY_BLOCKED,
+    )
+
+    # Preserve the historical workflow for a future authorized research revision.
     import csv
     import subprocess
     import torch
@@ -1083,7 +1091,7 @@ def main() -> None:
     p_syn.add_argument("--device", choices=["auto", "cpu", "cuda"], default="auto")
     p_syn.add_argument("--output", type=Path, default=PROJECT_ROOT / "outputs/research/vlm/task08_02/synthetic_feasibility_benchmark.json")
 
-    p_all = sub.add_parser("run-all", help="Run Pilot-30, Validation-300 (E12-A/B, E13-A/B), E4 replay, and paired stats")
+    p_all = sub.add_parser("run-all", help="Research workflow (locked pending authorization)")
     p_all.add_argument("--device", choices=["auto", "cpu", "cuda"], default="auto")
     p_all.add_argument("--bootstrap-replicates", type=int, default=2000)
 
@@ -1093,7 +1101,10 @@ def main() -> None:
     elif args.command == "pilot-synthetic":
         cmd_pilot_synthetic(args.device, args.output)
     elif args.command == "run-all":
-        cmd_run_all(args.device, args.bootstrap_replicates)
+        try:
+            cmd_run_all(args.device, args.bootstrap_replicates)
+        except c.ContractError as exc:
+            parser.exit(1, f"{exc.code.value}: {exc}\n")
 
 
 if __name__ == "__main__":

@@ -7,9 +7,12 @@ import math
 from pathlib import Path
 import subprocess
 import sys
+from types import ModuleType
+from unittest.mock import Mock
 
 import pytest
 
+from scripts import evaluate_vlm_zero_shot as evaluator
 from scripts.evaluate_vlm_zero_shot import (
     assert_safe_data_path,
     compute_paired_comparisons,
@@ -26,6 +29,7 @@ from src.vlm.zero_shot import (
     BackendScoreOutput,
     CustomCodeApproval,
     FgClip2Backend,
+    Siglip2Backend,
     TextEmbeddingCache,
     TextEmbeddingCacheKey,
     TextEmbeddingEntry,
@@ -166,6 +170,65 @@ def test_official_test_path_blocked():
     with pytest.raises(c.ContractError) as exc_info:
         assert_safe_data_path("data/splits/official_test.csv")
     assert exc_info.value.code is c.ErrorCode.POLICY_BLOCKED
+
+
+@pytest.mark.parametrize("via_cli", [False, True], ids=["python", "cli"])
+def test_run_all_is_blocked_before_research_side_effects(monkeypatch, capsys, via_cli):
+    def unexpected_side_effect(*args, **kwargs):
+        pytest.fail("run-all attempted a research side effect before the policy gate")
+
+    with monkeypatch.context() as guard:
+        for name in ("torch", "transformers", "huggingface_hub", "PIL"):
+            guard.setitem(sys.modules, name, None)
+        for name in ("_load_approved_h1_artifacts", "_build_split_cohort", "Siglip2Backend", "FgClip2Backend"):
+            guard.setattr(evaluator, name, unexpected_side_effect)
+        guard.setattr(Path, "open", unexpected_side_effect)
+        guard.setattr(Path, "mkdir", unexpected_side_effect)
+        guard.setattr(subprocess, "check_output", unexpected_side_effect)
+
+        if via_cli:
+            guard.setattr(sys, "argv", ["evaluate_vlm_zero_shot.py", "run-all"])
+            with pytest.raises(SystemExit) as caught:
+                evaluator.main()
+            assert caught.value.code == 1
+            output = capsys.readouterr()
+            assert output.out == ""
+            assert output.err.startswith(f"{c.ErrorCode.POLICY_BLOCKED.value}: ")
+            message = output.err
+        else:
+            with pytest.raises(c.ContractError) as caught:
+                evaluator.cmd_run_all("auto", 2000)
+            assert caught.value.code is c.ErrorCode.POLICY_BLOCKED
+            message = str(caught.value)
+
+    assert "run-all research execution is locked" in message
+    assert "approval" in message and "protocol lock" in message and "data scope" in message
+
+
+@pytest.mark.parametrize("backend_kwargs", [{}, {"local_files_only": True}], ids=["default", "explicit"])
+def test_siglip2_loaders_are_local_only(monkeypatch, backend_kwargs):
+    transformers = ModuleType("transformers")
+    transformers.AutoProcessor = Mock()
+    transformers.AutoModel = Mock()
+    monkeypatch.setitem(sys.modules, "transformers", transformers)
+    profile = f.make_profile()
+    backend = Siglip2Backend(**backend_kwargs)
+
+    backend._ensure_processor(profile)
+    backend._load_model(profile, None)
+
+    transformers.AutoProcessor.from_pretrained.assert_called_once_with(
+        profile.model.model_id,
+        revision=profile.model.processor_revision,
+        local_files_only=True,
+        trust_remote_code=False,
+    )
+    transformers.AutoModel.from_pretrained.assert_called_once_with(
+        profile.model.model_id,
+        revision=profile.model.model_revision,
+        local_files_only=True,
+        trust_remote_code=False,
+    )
 
 
 def test_cohort_scorer_and_paired_statistics():

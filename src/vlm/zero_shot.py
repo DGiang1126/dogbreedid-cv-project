@@ -195,7 +195,7 @@ class _BaseHFEncoderBackend:
         score_type: c.ScoreType = c.ScoreType.LOGIT,
         text_normalization: str = "lowercase",
         walk_type: str = "short",
-        local_files_only: bool = False,
+        local_files_only: bool = True,
         cache: TextEmbeddingCache | None = None,
     ) -> None:
         self._score_type = score_type
@@ -357,7 +357,7 @@ class _BaseHFEncoderBackend:
 
 
 class Siglip2Backend(_BaseHFEncoderBackend):
-    """Native transformers SigLIP 2 backend (`trust_remote_code=False`)."""
+    """Native SigLIP 2 backend, local-only by default and without remote code."""
 
     def _load_model(self, profile: c.ApprovedProfile, torch_mod: Any) -> Any:
         from transformers import AutoModel
