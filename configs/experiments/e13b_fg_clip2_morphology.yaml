@@ -1,0 +1,50 @@
+schema_version: "1.0"
+
+experiment:
+  id: E13-B
+  name: fg_clip2_base_morphology_prompt
+  task_id: "08.02"
+  paired_group_id: E13-pair
+  phase_status: READY_WITH_PINNED_CUSTOM_CODE
+
+profile:
+  profile_id: fg-clip2-base-v1
+  model_id: qihoo360/fg-clip2-base
+  model_revision: 430fbc8a912c86fd4de601381b6245a0edab22f0
+  processor_revision: 430fbc8a912c86fd4de601381b6245a0edab22f0
+  tokenizer_revision: 430fbc8a912c86fd4de601381b6245a0edab22f0
+  requires_custom_code: true
+  custom_code_files:
+    configuration_fgclip2.py: a554895ce535aacb123cbca527376b8bf97186201f80130d4925b44895674187
+    modeling_fgclip2.py: 190fd0710336a885b74a1a2b3a7054824cd095d28348833ff45f5c0a3458c2d1
+  text_normalization: lowercase
+  padding: max_length
+  prompt_token_limit: 64
+  walk_type: short
+  device: cuda
+  dtype: float32
+
+prompts:
+  prompt_type: morphology
+  bank_version: morphology-v1
+  bank_path: data/knowledge/vlm/morphology_prompt_bank.json
+  bank_sha256: 776a9d566655c167b0b10f8d61f556802bb7c9545c1c0d143191659426cf6bfc
+  kb_version: breed-kb-v1
+  kb_path: data/knowledge/vlm/breed_kb.json
+  kb_sha256: baaa9742278ba30d27de6a73d31ac7b47f58f5b52ed171cb0f783f00d74b46f5
+  mapping_path: data/metadata/class_mapping.json
+  mapping_sha256: d86b3a3a232babea289070299727d20d56b8f1607593ce1aaf8b174465690c3c
+  tokenization_audit_path: data/knowledge/vlm/prompt_tokenization_audit.json
+  tokenization_audit_sha256: a8df7ce60a60dcfd777e6e5fea31ee1825dd0e1250a5a404256772573e550df5
+
+scoring:
+  score_type: logit
+  calibrated: false
+  tie_break: class_id_ascending
+  aggregation: single_prompt_per_class
+
+evaluation:
+  cohort: validation_300
+  manifest_path: outputs/research/vlm/task08_04/kb_publication_manifest.json
+  manifest_sha256: 7adcb27532c50dfe6e1896517071133a02b1a9593acbd1e168c4d0c066c5449b
+  output_dir: outputs/research/vlm/E13-B
