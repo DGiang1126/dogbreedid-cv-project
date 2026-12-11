@@ -206,6 +206,20 @@ def test_gradcam_real_module_uses_same_model_and_rejects_stale(service, image_fi
         service.explain(image_file, prediction, FIT_MODE)
 
 
+def test_buffer_gradcam_matches_legacy_path_and_keeps_guards(service, image_file):
+    image, digest = read_image(image_file)
+    prediction = service.predict_image(image, digest, FIT_MODE)
+    legacy = service.explain(image_file, prediction, FIT_MODE)
+    buffered = service.explain_image(image, digest, prediction, FIT_MODE)
+    assert buffered.tobytes() == legacy.tobytes()
+    with pytest.raises(DemoError, match="thay đổi"):
+        service.explain_image(image, "0" * 64, prediction, FIT_MODE)
+    with pytest.raises(DemoError, match="Chế độ"):
+        service.explain_image(image, digest, prediction, STANDARD_MODE)
+    with pytest.raises(DemoError, match="không có Grad-CAM"):
+        service.explain_image(image, digest, {"status": STATUS_OOD_REJECT}, FIT_MODE)
+
+
 def test_fit_gradcam_uses_identical_model_tensor_and_preview(service, image_file, monkeypatch):
     from matplotlib import colormaps
     import app.inference_service as module

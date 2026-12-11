@@ -1,0 +1,43 @@
+schema_version: "1.0"
+
+experiment:
+  id: E12-A
+  name: siglip2_base_patch16_224_name_prompt
+  task_id: "08.02"
+  paired_group_id: E12-pair
+  phase_status: PENDING_PROTOCOL_LOCK
+
+profile:
+  profile_id: siglip2-base-patch16-224-v1
+  model_id: google/siglip2-base-patch16-224
+  model_revision: 75de2d55ec2d0b4efc50b3e9ad70dba96a7b2fa2
+  processor_revision: 75de2d55ec2d0b4efc50b3e9ad70dba96a7b2fa2
+  tokenizer_revision: 75de2d55ec2d0b4efc50b3e9ad70dba96a7b2fa2
+  requires_custom_code: false
+  text_normalization: lowercase
+  padding: max_length
+  prompt_token_limit: 64
+  device: cuda
+  dtype: float32
+
+prompts:
+  prompt_type: name
+  bank_version: name-1
+  bank_path: data/knowledge/vlm/name_prompt_bank.json
+  bank_sha256: c1bdfde5f1e809a3dcb55f0c0eaeceb8c612c7f57c6761c9def12a2e57174c30
+  mapping_path: data/metadata/class_mapping.json
+  mapping_sha256: d86b3a3a232babea289070299727d20d56b8f1607593ce1aaf8b174465690c3c
+  tokenization_audit_path: data/knowledge/vlm/prompt_tokenization_audit.json
+  tokenization_audit_sha256: a8df7ce60a60dcfd777e6e5fea31ee1825dd0e1250a5a404256772573e550df5
+
+scoring:
+  score_type: logit
+  calibrated: false
+  tie_break: class_id_ascending
+  aggregation: single_prompt_per_class
+
+evaluation:
+  cohort: validation_300
+  manifest_path: outputs/research/vlm/task08_04/kb_publication_manifest.json
+  manifest_sha256: 7adcb27532c50dfe6e1896517071133a02b1a9593acbd1e168c4d0c066c5449b
+  output_dir: outputs/research/vlm/E12-A

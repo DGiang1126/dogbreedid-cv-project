@@ -1,0 +1,10 @@
+# UI only. Do not install these pins into the native VLM environment.
+gradio==6.28.0
+gradio-client==2.7.1
+fastapi==0.141.1
+uvicorn==0.54.0
+starlette==1.7.0
+pydantic==2.13.5
+huggingface-hub==1.33.0
+Pillow==12.3.0
+httpx==0.28.1

@@ -1,0 +1,7 @@
+# CNN service imports scikit-learn through src.ood. Matplotlib serves Grad-CAM.
+scikit-learn==1.9.1
+scipy==1.18.1
+matplotlib==3.10.8
+# SigLIP 2 Gemma tokenizer backends.
+sentencepiece==0.2.1
+protobuf==6.32.1

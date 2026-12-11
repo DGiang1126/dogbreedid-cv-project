@@ -1,0 +1,59 @@
+{
+  "task": "08.02-synthetic-feasibility-benchmark",
+  "timestamp_utc": "2026-11-29T11:56:26.451540+00:00",
+  "environment": {
+    "platform": "Windows-11-10.0.26200-SP0",
+    "python_version": "3.14.6",
+    "torch_version": "2.13.0+cu126",
+    "device": "cuda",
+    "cuda_device_name": "NVIDIA GeForce RTX 4060 Laptop GPU"
+  },
+  "cache_stats": {
+    "hits": 70,
+    "misses": 2
+  },
+  "memory": {
+    "ram_before_mb": 534.72,
+    "ram_after_mb": 1519.85,
+    "peak_vram_mb": 1507.58
+  },
+  "e12_synthetic_runs": [
+    {
+      "experiment_id": "E12-A",
+      "prompt_bank": "name-1",
+      "status": "ok",
+      "cold_ms": 63582.847,
+      "warm_p50_ms": 37.728,
+      "warm_p95_ms": 46.787,
+      "top5_class_ids": [
+        21,
+        17,
+        25,
+        7,
+        24
+      ],
+      "calibrated": false
+    },
+    {
+      "experiment_id": "E12-B",
+      "prompt_bank": "morphology-v1",
+      "status": "ok",
+      "cold_ms": 138.934,
+      "warm_p50_ms": 39.655,
+      "warm_p95_ms": 47.74,
+      "top5_class_ids": [
+        25,
+        17,
+        15,
+        24,
+        0
+      ],
+      "calibrated": false
+    }
+  ],
+  "e13_security_gate": {
+    "status": "unavailable",
+    "error_code": "MODEL_UNAVAILABLE",
+    "blocked_reason": "Awaiting leader custom-code security approval for qihoo360/fg-clip2-base"
+  }
+}

@@ -14,6 +14,7 @@ import yaml
 from PIL import Image, UnidentifiedImageError
 from torchvision import transforms
 
+from app.cnn_output import DemoError, FIT_MODE, MAX_FILE_BYTES, OOD_MESSAGE, STANDARD_MODE
 from src.data.transforms import build_transforms
 from src.explainability.gradcam import generate_gradcam
 from src.inference.predictor import EXPECTED_CHECKPOINT_SHA256, load_e4_model
@@ -30,17 +31,8 @@ OOD_ARTIFACT = "outputs/metrics/OOD/energy_threshold.json"
 STATUS_ACCEPT = "ACCEPT"
 STATUS_E7_REJECT = "E7_REJECT"
 STATUS_OOD_REJECT = OOD_REJECT
-OOD_MESSAGE = ("Ảnh có thể nằm ngoài phạm vi 30 giống chó được hỗ trợ. "
-               "Hệ thống không đưa ra kết luận phân loại cho ảnh này.")
-MAX_FILE_BYTES = 10 * 1024 * 1024
 MAX_IMAGE_PIXELS = 25_000_000
-STANDARD_MODE = "standard"
-FIT_MODE = "fit"
 PADDING_RGB = (124, 116, 104)
-
-
-class DemoError(Exception):
-    """An actionable error which can be shown in the interface."""
 
 
 def _validate_mode(mode: str) -> None:
@@ -227,6 +219,18 @@ class InferenceService:
 
     def explain(self, path: str | Path | None, prediction: dict | None,
                 mode: str = STANDARD_MODE) -> Image.Image:
+        self._validate_explanation(prediction, mode)
+        image, digest = read_image(path)
+        return self._explain_validated(image, digest, prediction, mode)
+
+    def explain_image(self, image: Image.Image, digest: str, prediction: dict | None,
+                      mode: str = STANDARD_MODE) -> Image.Image:
+        """Explain the server's validated RGB buffer without reopening an upload."""
+        self._validate_explanation(prediction, mode)
+        return self._explain_validated(image, digest, prediction, mode)
+
+    @staticmethod
+    def _validate_explanation(prediction: dict | None, mode: str) -> None:
         _validate_mode(mode)
         if not prediction:
             raise DemoError("Hãy dự đoán ảnh trước khi xem Grad-CAM.")
@@ -234,7 +238,9 @@ class InferenceService:
             raise DemoError("Ảnh có thể nằm ngoài phạm vi 30 giống chó được hỗ trợ nên không có Grad-CAM.")
         if mode != prediction.get("mode", STANDARD_MODE):
             raise DemoError("Chế độ xử lý đã thay đổi. Hãy dự đoán lại trước khi xem Grad-CAM.")
-        image, digest = read_image(path)
+
+    def _explain_validated(self, image: Image.Image, digest: str, prediction: dict,
+                           mode: str) -> Image.Image:
         if digest != prediction.get("image_digest"):
             raise DemoError("Ảnh đã thay đổi. Hãy dự đoán lại trước khi xem Grad-CAM.")
         try:
