@@ -16,12 +16,17 @@ from PIL import Image, ImageDraw, ImageOps
 import pytest
 import uvicorn
 
-from app.gradio_v2 import build_app
+from app.gradio_v2 import build_app as build_product_app
+from app.product_worker import ProductWorker
 from app.vlm_runtime import create_native_runtime
 from src.vlm import contracts as c
 from src.vlm.assistant import BackendFailure
 from test_gradio_app import service as cnn_service  # Synthetic CPU CNN with the real inference service
 from vlm_foundation.test_vlm_runtime import FixtureCNN, drivers, png
+
+
+def build_app(runtime, **kwargs):
+    return build_product_app(ProductWorker(runtime), **kwargs)
 
 
 def sample_png(tmp_path):

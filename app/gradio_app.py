@@ -9,9 +9,8 @@ from pathlib import Path
 
 import gradio as gr
 
-from app.inference_service import (
-    FIT_MODE, OOD_MESSAGE, STANDARD_MODE, STATUS_OOD_REJECT, DemoError, InferenceService, read_image,
-)
+from app.cnn_output import DemoError, FIT_MODE, STANDARD_MODE, format_prediction
+from app.inference_service import InferenceService, read_image
 
 LOG = logging.getLogger(__name__)
 READY = "Tải ảnh lên rồi nhấn **Dự đoán**."
@@ -140,20 +139,6 @@ CSS = """
     #dogbreed-main { grid-template-columns: minmax(0, 1fr); }
 }
 """
-
-
-def format_prediction(prediction: dict) -> tuple:
-    latency = f"{prediction['latency_ms']:.1f} ms"
-    if prediction.get("status") == STATUS_OOD_REJECT:
-        return (f"🚫 **OOD REJECT** · {OOD_MESSAGE}", "", "", latency, {}, None, "")
-    if prediction["accepted"]:
-        status = "✅ **ACCEPT** · Mô hình đủ tự tin để đưa ra dự đoán."
-        breed = prediction["name"]
-    else:
-        status = "⚠️ **E7 REJECT** · Mô hình chưa đủ tự tin để đưa ra kết luận. Top-5 chỉ để tham khảo."
-        breed = "Chưa đủ tự tin để kết luận"
-    return (status, breed, f"{prediction['confidence'] * 100:.2f}%",
-            latency, prediction["top5"], None, "")
 
 
 class DemoController:

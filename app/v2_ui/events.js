@@ -78,9 +78,13 @@ async function call(path, {method = "GET", body, signal} = {}) {
     });
     if (response.status === 409) return null;
     if (!response.ok) {
-        const message = response.status === 404 ? "Phiên đã kết thúc. Vui lòng tải lại trang."
+        const failure = await response.json().catch(() => ({}));
+        const state = response.status === 504 ? "timeout" : "unavailable";
+        const message = typeof failure.error === "string" && typeof failure.detail === "string"
+            ? failure.detail
+            : response.status === 404 ? "Phiên đã kết thúc. Vui lòng tải lại trang."
             : "Không thực hiện được yêu cầu. Vui lòng thử lại.";
-        throw new Error(message);
+        throw Object.assign(new Error(message), {state});
     }
     return response.json();
 }
@@ -310,7 +314,7 @@ async function poll() {
         }
     } catch (error) {
         if (current(expected) && error.name !== "TimeoutError") {
-            for (const lane of pending) status(lane, error.message, "unavailable");
+            for (const lane of pending) status(lane, error.message, error.state || "unavailable");
             pending.clear();
         }
     } finally {
@@ -334,7 +338,7 @@ async function submit(name) {
     } catch (error) {
         if (current(expected, lane, sequence)) {
             pending.delete(lane);
-            status(lane, error.message, "unavailable");
+            status(lane, error.message, error.state || "unavailable");
         }
     }
 }

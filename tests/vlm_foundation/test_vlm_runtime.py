@@ -66,6 +66,10 @@ class FixtureCNN:
 
 @pytest.fixture
 def drivers(monkeypatch):
+    return mock_drivers(monkeypatch)
+
+
+def mock_drivers(monkeypatch):
     resources = Mock()
     state = SimpleNamespace(events=[], resource=resources, encoder_failure=None, qwen_failure=None)
     monkeypatch.setattr(runtime, "_check_gpu", resources)

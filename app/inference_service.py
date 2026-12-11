@@ -14,6 +14,7 @@ import yaml
 from PIL import Image, UnidentifiedImageError
 from torchvision import transforms
 
+from app.cnn_output import DemoError, FIT_MODE, MAX_FILE_BYTES, OOD_MESSAGE, STANDARD_MODE
 from src.data.transforms import build_transforms
 from src.explainability.gradcam import generate_gradcam
 from src.inference.predictor import EXPECTED_CHECKPOINT_SHA256, load_e4_model
@@ -30,17 +31,8 @@ OOD_ARTIFACT = "outputs/metrics/OOD/energy_threshold.json"
 STATUS_ACCEPT = "ACCEPT"
 STATUS_E7_REJECT = "E7_REJECT"
 STATUS_OOD_REJECT = OOD_REJECT
-OOD_MESSAGE = ("Ảnh có thể nằm ngoài phạm vi 30 giống chó được hỗ trợ. "
-               "Hệ thống không đưa ra kết luận phân loại cho ảnh này.")
-MAX_FILE_BYTES = 10 * 1024 * 1024
 MAX_IMAGE_PIXELS = 25_000_000
-STANDARD_MODE = "standard"
-FIT_MODE = "fit"
 PADDING_RGB = (124, 116, 104)
-
-
-class DemoError(Exception):
-    """An actionable error which can be shown in the interface."""
 
 
 def _validate_mode(mode: str) -> None:

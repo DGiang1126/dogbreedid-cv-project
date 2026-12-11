@@ -17,11 +17,8 @@ from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
 
-from app.gradio_app import FIT_MODE, STANDARD_MODE, format_prediction
-from app.inference_service import MAX_FILE_BYTES, DemoError
-from app.v2_presentation import branch_panel, cnn_panel, image_data
-from app.vlm_integration import SessionHandle
-from app.vlm_runtime import NativeRuntime
+from app.cnn_output import DemoError, FIT_MODE, MAX_FILE_BYTES, STANDARD_MODE
+from app.product_ipc import MAX_QUESTION, ProductError, ProductRuntime
 from src.vlm import contracts as c
 
 
@@ -41,7 +38,7 @@ def _response(data: dict, *, code: int = 200) -> JSONResponse:
 
 @dataclass(slots=True)
 class _Page:
-    handle: SessionHandle
+    handle: str
     touched: float
     epoch: int = 0
     lanes: dict[str, int] = field(default_factory=dict)
@@ -63,7 +60,7 @@ class _Page:
 class _Pages:
     """One server-owned runtime handle per Gradio tab. Tokens stay in the page closure."""
 
-    def __init__(self, runtime: NativeRuntime, clock: Callable[[], float]) -> None:
+    def __init__(self, runtime: ProductRuntime, clock: Callable[[], float]) -> None:
         self.runtime = runtime
         self.clock = clock
         self._lock = Lock()
@@ -102,7 +99,8 @@ class _Pages:
     def _close(self, page: _Page) -> None:
         with page.lock:
             page.closed = True
-            self.runtime.close_session(page.handle)
+            with suppress(ProductError):
+                self.runtime.close_session(page.handle)
 
     def reap(self) -> None:
         with self._lock:
@@ -127,7 +125,7 @@ class _Action(BaseModel):
     epoch: int = Field(ge=1, le=_MAX_EPOCH, strict=True)
     sequence: int = Field(default=1, ge=1, le=_MAX_EPOCH, strict=True)
     mode: c.CNNMode | None = None
-    question: str | None = Field(default=None, max_length=1000)
+    question: str | None = Field(default=None, max_length=MAX_QUESTION)
 
 
 def _check_origin(request: Request) -> None:
@@ -142,23 +140,23 @@ def _ensure_current(page: _Page, epoch: int, *, lane: str | None = None, sequenc
         raise HTTPException(409, _STALE)
 
 
-def _preview(runtime: NativeRuntime, page: _Page, epoch: int, revision: int, notice: str | None) -> dict:
+def _preview(runtime: ProductRuntime, page: _Page, epoch: int, revision: int, notice: str | None) -> dict:
     try:
-        preview = runtime.preview(page.handle, revision)
-        images = {"original": image_data(preview.original, original=True),
-                  "preprocessed": image_data(preview.preprocessed)} if preview is not None else {}
-    except (DemoError, OSError, ValueError):
+        images = runtime.preview(page.handle, revision) or {}
+    except (DemoError, OSError, ValueError, ProductError) as exc:
+        if isinstance(exc, ProductError) and exc.code not in ("invalid_input", "inference_error"):
+            raise
         images = {}
         notice = "Không tạo được bản xem trước ảnh."
     with page.lock:
         _ensure_current(page, epoch)
         if not runtime.is_current(page.handle, revision):
             raise HTTPException(409, _STALE)
-        selected = runtime.view(page.handle).session.image_digest is not None
+        selected = runtime.view(page.handle)["selected"]
     return {"epoch": epoch, "selected": selected, "notice": notice, **images}
 
 
-def _set_photo(runtime: NativeRuntime, page: _Page, epoch: int, mode: c.CNNMode, raw: bytes | None,
+def _set_photo(runtime: ProductRuntime, page: _Page, epoch: int, mode: c.CNNMode, raw: bytes | None,
                notice: str | None) -> dict:
     with page.lock:
         page.advance(epoch)
@@ -167,52 +165,57 @@ def _set_photo(runtime: NativeRuntime, page: _Page, epoch: int, mode: c.CNNMode,
             runtime.clear(page.handle)
         elif not runtime.set_image(page.handle, raw):
             notice = _BAD_IMAGE
-        revision = runtime.view(page.handle).session.revision
+        revision = runtime.view(page.handle)["revision"]
     return _preview(runtime, page, epoch, revision, notice)
 
 
-def _set_mode(runtime: NativeRuntime, page: _Page, body: _Action) -> dict:
+def _set_mode(runtime: ProductRuntime, page: _Page, body: _Action) -> dict:
     if body.mode is None:
         raise HTTPException(422, "Thiếu chế độ xử lý ảnh.")
     with page.lock:
         page.advance(body.epoch)
         runtime.set_mode(page.handle, body.mode)
-        revision = runtime.view(page.handle).session.revision
+        revision = runtime.view(page.handle)["revision"]
     return _preview(runtime, page, body.epoch, revision, None)
 
 
-def _predict(runtime: NativeRuntime, page: _Page, epoch: int) -> dict:
+def _predict(runtime: ProductRuntime, page: _Page, epoch: int) -> dict:
     with page.lock:
         page.advance(epoch)
         try:
             ticket = runtime.begin_prediction(page.handle)
-        except c.ContractError:
+        except (c.ContractError, ProductError) as exc:
+            if isinstance(exc, ProductError) and exc.code != "invalid_input":
+                raise
             return {"epoch": epoch, "notice": "Vui lòng tải ảnh hợp lệ trước."}
     try:
         result = runtime.predict(page.handle, ticket=ticket)
-        panel = cnn_panel(result.prediction) if result is not None else None
+        panel = dict(result, status=result["status"].replace("**", "")) if result is not None else None
         notice = None
-    except (DemoError, c.ContractError):
+    except (DemoError, c.ContractError, ProductError) as exc:
+        if isinstance(exc, ProductError) and exc.code not in ("invalid_input", "inference_error"):
+            raise
         result, panel, notice = None, None, "Không thể dự đoán ảnh này. Vui lòng thử lại."
     with page.lock:
         _ensure_current(page, epoch)
-        if notice is None and (result is None or not runtime.is_current(page.handle, result.revision)):
+        if notice is None and (result is None or not runtime.is_current(page.handle, result["revision"])):
             raise HTTPException(409, _STALE)
     return {"epoch": epoch, "cnn": panel, "notice": notice}
 
 
-def _explain(runtime: NativeRuntime, page: _Page, body: _Action) -> dict:
+def _explain(runtime: ProductRuntime, page: _Page, body: _Action) -> dict:
     with page.lock:
         page.accept_lane("explain", body.epoch, body.sequence)
-        view = runtime.view(page.handle).session
-        if view.cnn_decision.status is c.CNNStatus.OOD_REJECT:
+        view = runtime.view(page.handle)
+        if view["cnn_status"] == c.CNNStatus.OOD_REJECT.value:
             return {"epoch": body.epoch, "notice": "Ảnh ngoài phạm vi CNN. Grad-CAM không khả dụng."}
-        revision = view.revision
+        revision = view["revision"]
     try:
-        explanation = runtime.explain(page.handle, expected_revision=revision)
-        overlay = image_data(explanation.image) if explanation is not None else None
+        overlay = runtime.explain(page.handle, expected_revision=revision)
         notice = None
-    except (DemoError, c.ContractError):
+    except (DemoError, c.ContractError, ProductError) as exc:
+        if isinstance(exc, ProductError) and exc.code not in ("invalid_input", "inference_error"):
+            raise
         overlay = None
         notice = "Grad-CAM cần kết quả CNN hiện hành và ảnh hợp lệ."
     with page.lock:
@@ -222,7 +225,7 @@ def _explain(runtime: NativeRuntime, page: _Page, body: _Action) -> dict:
     return {"epoch": body.epoch, "overlay": overlay, "notice": notice}
 
 
-def _admit(runtime: NativeRuntime, page: _Page, body: _Action) -> dict:
+def _admit(runtime: ProductRuntime, page: _Page, body: _Action) -> dict:
     lane = "comparison" if body.name == "comparison" else "assistant"
     if body.name == "assistant" and (body.question is None or not body.question.strip()):
         raise HTTPException(422, "Nhập câu hỏi trước khi gửi.")
@@ -235,7 +238,7 @@ def _admit(runtime: NativeRuntime, page: _Page, body: _Action) -> dict:
     return {"epoch": body.epoch, "sequence": body.sequence}
 
 
-def _bind_ui_routes(app: FastAPI, runtime: NativeRuntime, pages: _Pages) -> None:
+def _bind_ui_routes(app: FastAPI, runtime: ProductRuntime, pages: _Pages) -> None:
     @app.post("/v2/ui/session")
     def open_session(request: Request):
         _check_origin(request)
@@ -285,7 +288,7 @@ def _bind_ui_routes(app: FastAPI, runtime: NativeRuntime, pages: _Pages) -> None
             view = runtime.view(page.handle)
             result = {branch.value: {
                 "sequence": page.lanes.get(branch.value, 0),
-                **branch_panel(runtime, view, branch),
+                **view["branches"][branch.value],
             } for branch in c.Branch}
         return _response({"epoch": epoch, **result})
 
@@ -304,7 +307,7 @@ def _registered_upload(demo: gr.Blocks, root: Path, value: object) -> Path:
     return resolved
 
 
-def _bind_predict(demo: gr.Blocks, runtime: NativeRuntime) -> None:
+def _bind_predict(demo: gr.Blocks, runtime: ProductRuntime) -> None:
     # Use baseline component types for Gradio client serialization. These
     # outputs are API transport only. The page never writes them to its panels.
     anchor = gr.Button(visible=False)
@@ -351,24 +354,41 @@ def _bind_predict(demo: gr.Blocks, runtime: NativeRuntime) -> None:
             return empty(_BAD_IMAGE)
         if len(raw) > MAX_FILE_BYTES:
             return empty(_IMAGE_TOO_LARGE)
-        handle = runtime.create_session()
+        handle = None
         try:
+            handle = runtime.create_session()
             runtime.set_mode(handle, selected_mode)
             if not runtime.set_image(handle, raw):
                 return empty(_BAD_IMAGE)
             result = runtime.predict(handle)
             if result is not None:
-                return (*format_prediction(result.prediction), dict(result.prediction, revision=result.revision))
+                status, breed, confidence, latency = (result[key] for key in ("status", "breed", "confidence", "latency"))
+                return (status, breed, confidence, latency, dict(result["top5"]), None, "",
+                        {"revision": result["revision"]})
             return empty("Không thể dự đoán ảnh này. Vui lòng thử lại.")
+        except ProductError as exc:
+            return empty(_service_error(exc.code)[1])
         except (DemoError, c.ContractError):
             return empty("Không thể dự đoán ảnh này. Vui lòng thử lại.")
         finally:
-            runtime.close_session(handle)
+            if handle is not None:
+                with suppress(ProductError):
+                    runtime.close_session(handle)
 
     anchor.click(predict, inputs=[picture, mode], outputs=outputs, api_name="predict", preprocess=False)
 
 
-def build_app(runtime: NativeRuntime, *, clock: Callable[[], float] = monotonic) -> FastAPI:
+def _service_error(code: str) -> tuple[int, str]:
+    return {
+        "unavailable": (503, "Dịch vụ AI chưa khả dụng."),
+        "protocol_mismatch": (503, "Giao thức nội bộ của dịch vụ AI không tương thích."),
+        "timeout": (504, "Hết thời gian chờ dịch vụ AI."),
+        "session_gone": (404, "Phiên AI đã kết thúc. Vui lòng tải lại trang."),
+        "invalid_input": (422, "Dữ liệu gửi tới dịch vụ AI không hợp lệ."),
+    }.get(code, (502, "Dịch vụ AI không xử lý được yêu cầu."))
+
+
+def build_app(runtime: ProductRuntime, *, clock: Callable[[], float] = monotonic) -> FastAPI:
     pages = _Pages(runtime, clock)
 
     async def prune_sessions():
@@ -390,6 +410,11 @@ def build_app(runtime: NativeRuntime, *, clock: Callable[[], float] = monotonic)
             await run_in_threadpool(runtime.shutdown)
 
     app = FastAPI(title="DogBreedID V2", lifespan=lifespan, docs_url=None, redoc_url=None)
+    @app.exception_handler(ProductError)
+    async def product_error(_request: Request, error: ProductError):
+        status, message = _service_error(error.code)
+        return _response({"detail": message, "error": error.code}, code=status)
+
     _bind_ui_routes(app, runtime, pages)
     with gr.Blocks(title="DogBreedID V2", analytics_enabled=False, delete_cache=(300, 900)) as demo:
         gr.HTML(html_template=(_ASSETS / "panels.html").read_text(encoding="utf-8"),

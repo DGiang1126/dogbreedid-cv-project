@@ -5,7 +5,6 @@ from base64 import b64encode
 from io import BytesIO
 from typing import TYPE_CHECKING
 
-from app.gradio_app import format_prediction
 from app.vlm_integration import ComparisonAssessment, IntegrationView
 from src.vlm import contracts as c
 
@@ -64,14 +63,6 @@ def image_data(image: Image, *, original: bool = False) -> str:
         image.save(buffer, "PNG")
         media = "png"
     return f"data:image/{media};base64,{b64encode(buffer.getvalue()).decode('ascii')}"
-
-
-def cnn_panel(prediction: dict) -> dict:
-    status, breed, confidence, latency, top5, _, _ = format_prediction(prediction)
-    return {
-        "status": status.replace("**", ""), "breed": breed, "confidence": confidence, "latency": latency,
-        "top5": list(top5.items()),
-    }
 
 
 def _attribute(item: c.AttributeObservation) -> tuple[str, str]:
